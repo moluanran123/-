@@ -635,12 +635,25 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 )
             }
-            val (_, msg) = cloudPlanner.pingEndpoint(cfg.guiBaseUrl, key, cfg.guiModelName)
+            val (ok, msg) = cloudPlanner.pingEndpoint(cfg.guiBaseUrl, key, cfg.guiModelName)
+            val finalMsg = if (!ok &&
+                cfg.guiBaseUrl.contains("bigmodel.cn", ignoreCase = true) &&
+                cfg.guiModelName.equals("autoglm-phone", ignoreCase = true)
+            ) {
+                val (fbOk, fbMsg) = cloudPlanner.pingEndpoint(cfg.guiBaseUrl, key, "glm-4v-flash")
+                if (fbOk) {
+                    "当前 Key 无法调用 autoglm-phone（$msg）；但免费视觉模型 glm-4v-flash 已连通！建议点击「GLM-4V-Flash」预设并保存。"
+                } else {
+                    "$msg；尝试 glm-4v-flash：$fbMsg"
+                }
+            } else {
+                msg
+            }
             _uiState.update {
                 it.copy(
                     cloudConfig = it.cloudConfig.copy(
                         isTestingConnection = false,
-                        lastTestNote = msg
+                        lastTestNote = finalMsg
                     )
                 )
             }

@@ -435,7 +435,7 @@ JSON 格式：
             usedModel.equals("autoglm-phone", ignoreCase = true)
         ) {
             val errMsg = completionResult.exceptionOrNull()?.message.orEmpty()
-            val shouldFallbackModel = !errMsg.contains("401") && !errMsg.contains("无效")
+            val shouldFallbackModel = !errMsg.contains("HTTP 401")
             if (shouldFallbackModel) {
                 val fallbackModel = "glm-4v-flash"
                 val fallbackResult = executeRawJsonCompletion(
@@ -446,6 +446,11 @@ JSON 格式：
                 if (fallbackResult.isSuccess) {
                     usedModel = fallbackModel
                     completionResult = fallbackResult
+                } else {
+                    val fbMsg = fallbackResult.exceptionOrNull()?.message.orEmpty()
+                    return CloudGuiGroundingResult.Failure(
+                        "autoglm-phone 不可用（$errMsg）；已尝试标准免费视觉模型 glm-4v-flash 仍失败（$fbMsg）"
+                    )
                 }
             }
         }
@@ -495,6 +500,7 @@ JSON 格式：
         val elementRegex = Regex("""element\s*=\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*(?:,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*)?]""", RegexOption.IGNORE_CASE)
         val clickRegex = Regex("""(?:click|tap|start_box)\s*[=(]\s*['"]?\(?\s*(\d{1,4})\s*[,\s]\s*(\d{1,4})\s*\)?['"]?""", RegexOption.IGNORE_CASE)
         val boxRegex = Regex("""\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*,\s*(\d{1,4})\s*]""")
+        val pairBracketRegex = Regex("""\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*]""")
         val pairRegex = Regex("""\(\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\)""")
 
         pointRegex.find(text)?.let { m ->
@@ -532,6 +538,12 @@ JSON 格式：
                     normX = (x1 + x2) / 2
                     normY = (y1 + y2) / 2
                 }
+            }
+        }
+        if (normX == null || normY == null) {
+            pairBracketRegex.find(text)?.let { m ->
+                normX = m.groupValues[1].toIntOrNull()
+                normY = m.groupValues[2].toIntOrNull()
             }
         }
         if (normX == null || normY == null) {

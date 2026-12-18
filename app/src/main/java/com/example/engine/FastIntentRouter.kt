@@ -120,6 +120,15 @@ class FastIntentRouter(private val context: Context) {
                 gestureType = RoutedAction.AccessibilityGestureType.GLOBAL_HOME
             )
         }
+        if (isVisualLocationQuestion(lower)) {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "视觉定位「$cmd」",
+                description = "截屏并通过视觉模型定位目标位置后执行点击",
+                gestureType = RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+                targetText = cmd
+            )
+        }
         if (lower == "跳过广告" || lower == "跳过" || lower == "关闭弹窗" || lower == "关弹窗" || lower == "关掉弹窗") {
             return RoutedAction.ShortVideoControl(
                 command = cmd,
@@ -128,29 +137,29 @@ class FastIntentRouter(private val context: Context) {
                 gestureType = RoutedAction.AccessibilityGestureType.DISMISS_POPUP_OR_SKIP_AD
             )
         }
-        if (lower == "打开评论" || lower == "看评论" || lower == "评论区" || lower == "评论") {
+        if (lower.contains("评论")) {
             return RoutedAction.ShortVideoControl(
                 command = cmd,
                 actionLabel = "打开评论区",
-                description = "在当前视频页查找并点击评论按钮",
+                description = "查找评论按钮（若无文字控件则自动截屏交由视觉模型定位）",
                 gestureType = RoutedAction.AccessibilityGestureType.OPEN_COMMENTS,
                 targetText = "评论"
             )
         }
-        if (lower == "收藏" || lower == "收藏视频" || lower == "点收藏") {
+        if (lower == "收藏" || lower == "收藏视频" || lower == "点收藏" || lower == "点击收藏" || lower == "点一下收藏") {
             return RoutedAction.ShortVideoControl(
                 command = cmd,
                 actionLabel = "收藏当前内容",
-                description = "查找并点击「收藏」按钮",
+                description = "查找并点击「收藏」按钮（未命中文字时自动转视觉定位）",
                 gestureType = RoutedAction.AccessibilityGestureType.FAVORITE_VIDEO,
                 targetText = "收藏"
             )
         }
-        if (lower == "关注" || lower == "点关注" || lower == "关注作者") {
+        if (lower == "关注" || lower == "点关注" || lower == "关注作者" || lower == "点击关注" || lower == "点一下关注") {
             return RoutedAction.ShortVideoControl(
                 command = cmd,
                 actionLabel = "关注当前作者",
-                description = "查找并点击「关注」按钮",
+                description = "查找并点击「关注」按钮（未命中文字时自动转视觉定位）",
                 gestureType = RoutedAction.AccessibilityGestureType.FOLLOW_AUTHOR,
                 targetText = "关注"
             )
@@ -180,22 +189,29 @@ class FastIntentRouter(private val context: Context) {
             )
         }
         if (AntiInterferenceFilter.isShortVideoGestureCommand(cmd)) {
-            val (label, gType) = when {
-                lower.contains("下") || lower.contains("滑走") || lower.contains("换") || lower == "上滑" ->
+            val matchedGesture: Pair<String, RoutedAction.AccessibilityGestureType>? = when {
+                lower.contains("下一个") || lower.contains("下一条") || lower.contains("下个视频") ||
+                    lower.contains("滑走") || lower.contains("换一个") || lower == "上滑" || lower == "往下滑" ->
                     "上滑切换下一条视频" to RoutedAction.AccessibilityGestureType.NEXT_VIDEO
-                lower.contains("上") || lower.contains("回") || lower == "下滑" ->
+                lower.contains("上一个") || lower.contains("上一条") || lower.contains("上个视频") ||
+                    lower.contains("往回滑") || lower == "下滑" ->
                     "下滑返回上一条视频" to RoutedAction.AccessibilityGestureType.PREVIOUS_VIDEO
-                lower.contains("点赞") || lower.contains("双击") || lower.contains("赞") || lower.contains("喜欢") || lower.contains("红心") ->
+                lower.contains("点赞") || lower.contains("双击") || lower.contains("赞一个") ||
+                    lower.contains("给个赞") || lower.contains("红心") ->
                     "双击点赞当前视频" to RoutedAction.AccessibilityGestureType.DOUBLE_TAP_LIKE
-                else ->
+                lower.contains("暂停") || lower.contains("继续播放") || lower.contains("继续看") ||
+                    lower == "播放" || lower == "停一下" ->
                     "暂停/播放当前视频" to RoutedAction.AccessibilityGestureType.PLAY_PAUSE
+                else -> null
             }
-            return RoutedAction.ShortVideoControl(
-                command = cmd,
-                actionLabel = label,
-                description = "通过无障碍服务执行「$label」手势（抖音/快手通用）",
-                gestureType = gType
-            )
+            if (matchedGesture != null) {
+                return RoutedAction.ShortVideoControl(
+                    command = cmd,
+                    actionLabel = matchedGesture.first,
+                    description = "通过无障碍服务执行「${matchedGesture.first}」手势（抖音/快手通用）",
+                    gestureType = matchedGesture.second
+                )
+            }
         }
 
         // 1. Vision / Menu / Photo Q&A triggers (Tier 2)
@@ -399,12 +415,19 @@ class FastIntentRouter(private val context: Context) {
         )
     }
 
+    private fun isVisualLocationQuestion(lower: String): Boolean {
+        if (lower.contains("菜单") || lower.contains("拉面") || lower.contains("沙盒")) return false
+        val locationMarkers = listOf("在哪", "哪里", "哪个位置", "点哪里", "怎么点", "帮我找")
+        return locationMarkers.any { lower.contains(it) }
+    }
+
     private fun isVisualSpatialTarget(text: String): Boolean {
         val lower = text.lowercase()
         val visualKeywords = listOf(
             "右上角", "左上角", "右下角", "左下角", "中间", "顶部", "底部", "旁边", "侧边",
             "叉号", "小叉", "叉掉", "图标", "头像", "按钮", "弹窗", "红心", "爱心",
-            "购物车", "加号", "减号", "箭头", "三点", "坐标", "定位", "那个"
+            "购物车", "加号", "减号", "箭头", "三点", "坐标", "定位", "那个",
+            "在哪", "哪里"
         )
         return visualKeywords.any { lower.contains(it) }
     }

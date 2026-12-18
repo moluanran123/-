@@ -215,6 +215,9 @@ class PilotAccessibilityService : AccessibilityService() {
                 val combined = listOf(text, desc).filter { it.isNotEmpty() }.joinToString(" ")
                 if (combined.isEmpty()) continue
 
+                // Skip long paragraph/caption TextViews so we don't click video descriptions instead of buttons
+                if (text.length > 18 && desc.isEmpty()) continue
+
                 // Hard guardrail: never click payment / checkout / transfer buttons via accessibility
                 if (PaymentGuardrail.inspectActionRisk(combined).riskLevel == PaymentGuardrail.RiskLevel.HARD_BLOCKED) {
                     continue
@@ -223,7 +226,7 @@ class PilotAccessibilityService : AccessibilityService() {
                 val matched = targetKeywords.any { kw ->
                     combined.contains(kw, ignoreCase = true)
                 }
-                if (matched) {
+                if (matched && findClickableAncestor(node) != null) {
                     bestNode = node
                     bestLabel = combined.take(24)
                     break

@@ -66,5 +66,17 @@ class ExampleRobolectricTest {
       com.example.engine.RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
       openCross.gestureType
     )
+
+    val clickComments = router.route("点击评论区", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.OPEN_COMMENTS,
+      clickComments.gestureType
+    )
+
+    val whereComments = router.route("你是不懂评论区在哪里", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+      whereComments.gestureType
+    )
   }
 }
