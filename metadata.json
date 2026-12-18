@@ -1,0 +1,6 @@
+{
+  "name": "LocalPilot",
+  "description": "On-device voice command router, offline menu visual Q&A, layout-tree automation sandbox, and Snapdragon 8 Gen 2 NPU readiness inspector.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

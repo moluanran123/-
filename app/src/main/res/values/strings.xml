@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">LocalPilot</string>
+    <string name="cd_hero_banner">LocalPilot 边缘 AI 芯片视觉横幅</string>
+    <string name="cd_voice_button">按住或点击开始本地语音识别</string>
+    <string name="cd_stop_button">立即停止并取消待执行操作</string>
+    <string name="cd_capture_photo">拍照进行离线视觉识别</string>
+    <string name="cd_pick_photo">从相册选择照片进行离线视觉识别</string>
+    <string name="cd_sample_menu">加载示例拉面菜单测试离线识别</string>
+    <string name="cd_send_command">发送指令</string>
+    <string name="floating_channel_name">实时中文语音悬浮窗</string>
+    <string name="floating_notification_title">LocalPilot 实时中文语音待命中</string>
+    <string name="floating_notification_text">全程本地离线识别 · 点击悬浮窗说话，说「停止」可取消操作</string>
+</resources>
