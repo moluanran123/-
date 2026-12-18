@@ -23,17 +23,18 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses & ensure SDK 37
+      - name: Accept Android SDK licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          sudo mkdir -p "$SDK_DIR/licenses" || mkdir -p "$SDK_DIR/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" | sudo tee -a "$SDK_DIR/licenses/android-sdk-license" >/dev/null || printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$SDK_DIR/licenses/android-sdk-license"
-          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" | sudo tee -a "$SDK_DIR/licenses/android-sdk-preview-license" >/dev/null || printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_DIR/licenses/android-sdk-preview-license"
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37" || true
+          if [ -n "$SDK_DIR" ]; then
+            sudo mkdir -p "$SDK_DIR/licenses" 2>/dev/null || mkdir -p "$SDK_DIR/licenses" 2>/dev/null || true
+            printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" | sudo tee -a "$SDK_DIR/licenses/android-sdk-license" >/dev/null 2>&1 || printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$SDK_DIR/licenses/android-sdk-license" 2>/dev/null || true
+            printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" | sudo tee -a "$SDK_DIR/licenses/android-sdk-preview-license" >/dev/null 2>&1 || printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_DIR/licenses/android-sdk-preview-license" 2>/dev/null || true
+            SDKMGR=$(find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+            if [ -n "$SDKMGR" ]; then
+              yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            fi
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
