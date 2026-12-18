@@ -35,6 +35,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.accessibility.AccessibilityExecutor
 import com.example.engine.AntiInterferenceFilter
+import com.example.engine.CloudLlmPlanner
 import com.example.engine.FastIntentRouter
 import com.example.engine.NaturalCommandNormalizer
 import com.example.engine.OnDeviceSpeechController
@@ -74,6 +75,7 @@ class FloatingVoiceService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var speechController: OnDeviceSpeechController
     private lateinit var intentRouter: FastIntentRouter
+    private val cloudPlanner = CloudLlmPlanner()
 
     private var installedApps: List<InstalledAppEntry> = emptyList()
     private var overlayRoot: LinearLayout? = null
@@ -448,22 +450,62 @@ class FloatingVoiceService : Service() {
                     }
 
                     is RoutedAction.ShortVideoControl -> {
-                        val (ok, detailMsg) = AccessibilityExecutor.execute(action)
-                        updateStatusBadge(
-                            if (ok) "手势已执行" else "需开无障碍",
-                            if (ok) Color.parseColor("#2EE6A6") else Color.parseColor("#FFB74D")
+                        if (action.gestureType == RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP) {
+                            updateStatusBadge("视觉识图中", Color.parseColor("#00E5FF"))
+                            updateTranscript("正在截屏并调用视觉模型定位「$cmd」...")
+                        }
+                        val outcome = AccessibilityExecutor.execute(
+                            action = action,
+                            cloudPlanner = cloudPlanner,
+                            beforeScreenshot = {
+                                overlayRoot?.visibility = View.INVISIBLE
+                                delay(95L)
+                            },
+                            afterScreenshot = {
+                                overlayRoot?.visibility = View.VISIBLE
+                            }
                         )
-                        updateTranscript(detailMsg)
+                        val badgeLabel = when {
+                            outcome.serviceUnavailable -> "需开无障碍"
+                            outcome.usedVisionGrounding && outcome.success -> "视觉已点击"
+                            outcome.usedVisionGrounding -> "识图未点击"
+                            outcome.success -> "手势已执行"
+                            else -> "未找到控件"
+                        }
+                        val badgeColor = when {
+                            outcome.success -> Color.parseColor("#2EE6A6")
+                            outcome.serviceUnavailable -> Color.parseColor("#FFB74D")
+                            else -> Color.parseColor("#FF5252")
+                        }
+                        updateStatusBadge(badgeLabel, badgeColor)
+                        updateTranscript(outcome.detail)
+                        val logTier = if (outcome.usedVisionGrounding) {
+                            ExecutionTier.CLOUD_HYBRID
+                        } else {
+                            ExecutionTier.FAST_INTENT
+                        }
+                        val logSummary = when {
+                            outcome.serviceUnavailable -> "无障碍未就绪：${action.actionLabel}"
+                            outcome.usedVisionGrounding && outcome.success -> "视觉定位点击 (${outcome.modelUsed})"
+                            outcome.usedVisionGrounding -> "视觉定位未执行：${action.actionLabel}"
+                            outcome.success -> "无障碍执行：${action.actionLabel}"
+                            else -> "无障碍未命中：${action.actionLabel}"
+                        }
                         FloatingPilotBridge.emitLog(
                             ExecutionLogEntry(
                                 id = UUID.randomUUID().toString(),
                                 timestamp = nowTimestamp(),
                                 command = cmd,
-                                tier = ExecutionTier.FAST_INTENT,
-                                summary = if (ok) "无障碍执行：${action.actionLabel}" else "无障碍未就绪：${action.actionLabel}",
-                                detail = detailMsg,
-                                latency = LatencyBreakdown(sttMs = sttMs, routeMs = routeMs, totalMs = sttMs + routeMs),
-                                success = ok
+                                tier = logTier,
+                                summary = logSummary,
+                                detail = outcome.detail,
+                                latency = LatencyBreakdown(
+                                    sttMs = sttMs,
+                                    routeMs = routeMs,
+                                    cloudMs = outcome.cloudMs,
+                                    totalMs = sttMs + routeMs + outcome.cloudMs
+                                ),
+                                success = outcome.success
                             )
                         )
                     }

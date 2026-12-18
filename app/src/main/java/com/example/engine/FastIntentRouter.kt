@@ -41,7 +41,8 @@ sealed class RoutedAction {
         GLOBAL_BACK,
         GLOBAL_HOME,
         DISMISS_POPUP_OR_SKIP_AD,
-        CLICK_TEXT_NODE
+        CLICK_TEXT_NODE,
+        GUI_GROUNDING_TAP
     }
 
     data class ShortVideoControl(
@@ -331,6 +332,15 @@ class FastIntentRouter(private val context: Context) {
                         )
                     }
                 }
+                if (isVisualSpatialTarget(targetName)) {
+                    return RoutedAction.ShortVideoControl(
+                        command = cmd,
+                        actionLabel = "视觉定位点击「$targetName」",
+                        description = "截屏并通过视觉模型定位「$targetName」坐标后无障碍点击",
+                        gestureType = RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+                        targetText = cmd
+                    )
+                }
             }
         }
 
@@ -341,28 +351,62 @@ class FastIntentRouter(private val context: Context) {
             )
         }
 
-        // 5. Generic cross-app node click ("点击搜索" / "点一下取消") after Sandbox/App rules
-        if (lower.startsWith("点击") || lower.startsWith("点一下") || lower.startsWith("按一下")) {
+        // 5. Cross-app node click or visual GUI grounding ("点击右上角的叉号" / "点击搜索" / "关闭右上角弹窗")
+        if (lower.startsWith("点击") || lower.startsWith("点一下") || lower.startsWith("按一下") ||
+            lower.startsWith("点掉") || lower.startsWith("关掉") || lower.startsWith("关闭")
+        ) {
             val nodeTarget = cmd
                 .removePrefix("点一下")
                 .removePrefix("按一下")
                 .removePrefix("点击")
+                .removePrefix("点掉")
+                .removePrefix("关掉")
+                .removePrefix("关闭")
                 .trim()
             if (nodeTarget.isNotEmpty() && !NaturalCommandNormalizer.isVagueDeicticTarget(nodeTarget)) {
+                val useVisualGrounding = isVisualSpatialTarget(nodeTarget)
                 return RoutedAction.ShortVideoControl(
                     command = cmd,
-                    actionLabel = "点击「$nodeTarget」",
-                    description = "跨应用无障碍查找并安全点击「$nodeTarget」",
-                    gestureType = RoutedAction.AccessibilityGestureType.CLICK_TEXT_NODE,
+                    actionLabel = if (useVisualGrounding) "视觉定位点击「$nodeTarget」" else "点击「$nodeTarget」",
+                    description = if (useVisualGrounding) {
+                        "截屏并通过视觉模型定位「$nodeTarget」坐标后无障碍点击"
+                    } else {
+                        "跨应用无障碍查找「$nodeTarget」（未命中文字控件时自动转视觉识图定位）"
+                    },
+                    gestureType = if (useVisualGrounding) {
+                        RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP
+                    } else {
+                        RoutedAction.AccessibilityGestureType.CLICK_TEXT_NODE
+                    },
                     targetText = nodeTarget
                 )
             }
+        }
+
+        if (isVisualSpatialTarget(lower)) {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "视觉定位点击「$cmd」",
+                description = "截屏并通过视觉模型定位「$cmd」坐标后无障碍点击",
+                gestureType = RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+                targetText = cmd
+            )
         }
 
         return RoutedAction.UnmatchedLocal(
             command = cmd,
             suggestion = "口语归一化结果：「$cmd」。未匹配到系统 Intent 或沙盒节点，请尝试「帮我打开抖音呀」「下一个」「点赞」「筛选拉面然后点第二个」。"
         )
+    }
+
+    private fun isVisualSpatialTarget(text: String): Boolean {
+        val lower = text.lowercase()
+        val visualKeywords = listOf(
+            "右上角", "左上角", "右下角", "左下角", "中间", "顶部", "底部", "旁边", "侧边",
+            "叉号", "小叉", "叉掉", "图标", "头像", "按钮", "弹窗", "红心", "爱心",
+            "购物车", "加号", "减号", "箭头", "三点", "坐标", "定位", "那个"
+        )
+        return visualKeywords.any { lower.contains(it) }
     }
 
     private fun findBestMatchingApp(target: String, installedApps: List<InstalledAppEntry>): InstalledAppEntry? {

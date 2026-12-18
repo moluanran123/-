@@ -12,6 +12,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
@@ -382,10 +385,10 @@ JSON 格式：
 示例：<point>912 118</point> 定位到右上角弹窗关闭按钮「×」。
 """.trimIndent()
 
-        val payload = buildJsonObject {
-            put("model", model)
+        fun buildPayload(targetModel: String): JsonObject = buildJsonObject {
+            put("model", targetModel)
             put("temperature", 0.0)
-            put("max_tokens", 160)
+            put("max_tokens", 180)
             put("stream", false)
             putJsonArray("messages") {
                 add(
@@ -421,22 +424,48 @@ JSON 格式：
             }
         }
 
-        return executeRawJsonCompletion(valid.chatCompletionsUrl, apiKey, payload).fold(
+        var usedModel = model
+        var completionResult = executeRawJsonCompletion(
+            valid.chatCompletionsUrl,
+            apiKey,
+            buildPayload(usedModel)
+        )
+        if (completionResult.isFailure &&
+            valid.host.contains("bigmodel.cn") &&
+            usedModel.equals("autoglm-phone", ignoreCase = true)
+        ) {
+            val errMsg = completionResult.exceptionOrNull()?.message.orEmpty()
+            val shouldFallbackModel = !errMsg.contains("401") && !errMsg.contains("无效")
+            if (shouldFallbackModel) {
+                val fallbackModel = "glm-4v-flash"
+                val fallbackResult = executeRawJsonCompletion(
+                    valid.chatCompletionsUrl,
+                    apiKey,
+                    buildPayload(fallbackModel)
+                )
+                if (fallbackResult.isSuccess) {
+                    usedModel = fallbackModel
+                    completionResult = fallbackResult
+                }
+            }
+        }
+
+        return completionResult.fold(
             onSuccess = { (content, ms) ->
                 val (point, explanation) = parseNormalizedGuiCoordinates(
                     rawContent = content,
                     imageWidth = bitmap.width.coerceAtLeast(1),
                     imageHeight = bitmap.height.coerceAtLeast(1),
-                    modelUsed = model
+                    modelUsed = usedModel
                 )
                 if (point == null) {
-                    CloudGuiGroundingResult.Failure("模型未返回有效的 0~1000 控件坐标：$content", ms)
+                    CloudGuiGroundingResult.Failure("模型 ($usedModel) 未返回有效的 0~1000 控件坐标：$content", ms)
                 } else {
                     CloudGuiGroundingResult.Success(
                         target = point,
                         explanation = explanation,
                         latencyMs = ms,
-                        modelUsed = model
+                        modelUsed = usedModel
                     )
                 }
             },
@@ -602,11 +631,13 @@ JSON 格式：
                 val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                 val bodyText = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    val providerMsg = extractProviderErrorMessage(bodyText)
+                    val detailSuffix = if (providerMsg.isNotBlank()) "：$providerMsg" else ""
                     val hint = when (response.code) {
-                        401, 403 -> "API Key 无效或无权限 (HTTP ${response.code})"
-                        404 -> "接口路径不存在，请检查 Base URL (HTTP 404)"
-                        429 -> "请求过于频繁或额度不足 (HTTP 429)"
-                        else -> "云端返回错误 (HTTP ${response.code})"
+                        401, 403 -> "API Key 无效或无权限 (HTTP ${response.code})$detailSuffix"
+                        404 -> "接口路径或模型不存在 (HTTP 404)$detailSuffix"
+                        429 -> "请求过于频繁或额度不足 (HTTP 429)$detailSuffix"
+                        else -> "云端返回错误 (HTTP ${response.code})$detailSuffix"
                     }
                     return@withContext Result.failure(IllegalStateException(hint))
                 }
@@ -620,6 +651,20 @@ JSON 格式：
             }
         } catch (t: Throwable) {
             Result.failure(IllegalStateException(t.message ?: "网络请求异常"))
+        }
+    }
+
+    private fun extractProviderErrorMessage(bodyText: String): String {
+        if (bodyText.isBlank()) return ""
+        return try {
+            val root = json.parseToJsonElement(bodyText).jsonObject
+            val errObj = root["error"]?.jsonObject
+            val msg = errObj?.get("message")?.jsonPrimitive?.contentOrNull
+                ?: root["message"]?.jsonPrimitive?.contentOrNull
+                ?: ""
+            msg.trim().take(80)
+        } catch (_: Throwable) {
+            ""
         }
     }
 

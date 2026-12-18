@@ -54,5 +54,17 @@ class ExampleRobolectricTest {
       clickNode.gestureType
     )
     org.junit.Assert.assertEquals("搜索", clickNode.targetText)
+
+    val closeCross = router.route("点击右上角的叉号", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+      closeCross.gestureType
+    )
+
+    val openCross = router.route("打开右上角的叉号", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
+      openCross.gestureType
+    )
   }
 }

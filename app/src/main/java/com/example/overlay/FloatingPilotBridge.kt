@@ -68,6 +68,21 @@ object FloatingPilotBridge {
     @Volatile
     private var asrApiKeyInternal: String = ""
 
+    private val _guiGroundingEnabled = MutableStateFlow(true)
+    val guiGroundingEnabled: StateFlow<Boolean> = _guiGroundingEnabled.asStateFlow()
+
+    private val _guiBaseUrl = MutableStateFlow("https://open.bigmodel.cn/api/paas/v4")
+    val guiBaseUrl: StateFlow<String> = _guiBaseUrl.asStateFlow()
+
+    private val _guiModelName = MutableStateFlow("autoglm-phone")
+    val guiModelName: StateFlow<String> = _guiModelName.asStateFlow()
+
+    private val _privacyRedactionEnabled = MutableStateFlow(true)
+    val privacyRedactionEnabled: StateFlow<Boolean> = _privacyRedactionEnabled.asStateFlow()
+
+    @Volatile
+    private var guiApiKeyInternal: String = ""
+
     private val _events = MutableSharedFlow<FloatingBridgeEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<FloatingBridgeEvent> = _events.asSharedFlow()
 
@@ -139,6 +154,26 @@ object FloatingPilotBridge {
 
     fun canUseCloudAsr(): Boolean {
         return (_asrFallbackEnabled.value || _preferCloudAsr.value) && asrApiKeyInternal.isNotBlank()
+    }
+
+    fun updateGuiConfig(
+        enabled: Boolean,
+        baseUrl: String,
+        modelName: String,
+        apiKey: String,
+        privacyRedaction: Boolean
+    ) {
+        _guiGroundingEnabled.value = enabled
+        _guiBaseUrl.value = baseUrl
+        _guiModelName.value = modelName
+        guiApiKeyInternal = apiKey
+        _privacyRedactionEnabled.value = privacyRedaction
+    }
+
+    fun currentGuiApiKey(): String = guiApiKeyInternal
+
+    fun canUseGuiGrounding(): Boolean {
+        return _guiGroundingEnabled.value && guiApiKeyInternal.isNotBlank()
     }
 
     fun updateAudioRouteLabel(label: String) {

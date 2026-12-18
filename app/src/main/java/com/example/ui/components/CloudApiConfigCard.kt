@@ -61,6 +61,7 @@ fun CloudApiConfigCard(
     onClearCustomKey: () -> Unit,
     onToggleGuiGrounding: (Boolean) -> Unit,
     onSaveGuiConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
+    onTestGuiConnection: () -> Unit,
     onClearCustomGuiKey: () -> Unit,
     onToggleAsrFallback: (Boolean) -> Unit,
     onTogglePreferCloudAsr: (Boolean) -> Unit,
@@ -100,7 +101,7 @@ fun CloudApiConfigCard(
         if (asrModelInput.isBlank()) asrModelInput = cloudConfig.asrModelName
     }
 
-    val isReady = cloudConfig.enabled && cloudConfig.hasApiKey
+    val isReady = cloudConfig.enabled && (cloudConfig.hasApiKey || cloudConfig.hasCustomGuiKey)
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -137,7 +138,11 @@ fun CloudApiConfigCard(
                         )
                         Text(
                             text = if (isReady) {
-                                "混合模式就绪 · 本地优先，复杂口语/识图走 ${cloudConfig.modelName}"
+                                if (cloudConfig.hasCustomGuiKey && !cloudConfig.hasApiKey) {
+                                    "视觉智控就绪 · 控件定位走 ${cloudConfig.guiModelName}"
+                                } else {
+                                    "混合模式就绪 · 口语走 ${cloudConfig.modelName} / 视觉走 ${cloudConfig.guiModelName}"
+                                }
                             } else {
                                 "本地优先 · ${cloudConfig.keySourceLabel}"
                             },
@@ -395,6 +400,14 @@ fun CloudApiConfigCard(
                         AssistChip(
                             onClick = {
                                 guiBaseUrlInput = "https://open.bigmodel.cn/api/paas/v4"
+                                guiModelInput = "glm-4v-flash"
+                            },
+                            label = { Text("GLM-4V-Flash (智谱标准免费)") },
+                            modifier = Modifier.testTag("gui_preset_glm4v_flash")
+                        )
+                        AssistChip(
+                            onClick = {
+                                guiBaseUrlInput = "https://open.bigmodel.cn/api/paas/v4"
                                 guiModelInput = "autoglm-phone"
                             },
                             label = { Text("AutoGLM-Phone (智谱官方)") },
@@ -492,15 +505,23 @@ fun CloudApiConfigCard(
                         ) {
                             Text("保存 GUI 视觉配置")
                         }
-                        if (cloudConfig.hasCustomGuiKey) {
-                            OutlinedButton(
-                                onClick = onClearCustomGuiKey,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("clear_gui_key_button")
-                            ) {
-                                Text("清除视觉密钥")
-                            }
+                        OutlinedButton(
+                            onClick = onTestGuiConnection,
+                            enabled = !cloudConfig.isTestingConnection,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("test_gui_connection_button")
+                        ) {
+                            Text("测试视觉连通")
+                        }
+                    }
+                    if (cloudConfig.hasCustomGuiKey) {
+                        TextButton(
+                            onClick = onClearCustomGuiKey,
+                            modifier = Modifier.testTag("clear_gui_key_button")
+                        ) {
+                            Text("清除独立视觉密钥")
                         }
                     }
 

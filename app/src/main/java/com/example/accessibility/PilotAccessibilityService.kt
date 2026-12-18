@@ -3,10 +3,12 @@ package com.example.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.provider.Settings
+import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -145,9 +147,47 @@ class PilotAccessibilityService : AccessibilityService() {
 
     suspend fun tapNormalized(normX: Int, normY: Int): Boolean {
         val (w, h) = screenDimensions()
-        val px = w * (normX.coerceIn(0, 1000) / 1000f)
-        val py = h * (normY.coerceIn(0, 1000) / 1000f)
+        val px = (w * (normX.coerceIn(0, 1000) / 1000f)).coerceIn(2f, w - 2f)
+        val py = (h * (normY.coerceIn(0, 1000) / 1000f)).coerceIn(2f, h - 2f)
         return dispatchTap(px, py)
+    }
+
+    suspend fun captureScreenBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            val bmp = try {
+                                val hwBuffer = screenshot.hardwareBuffer
+                                try {
+                                    val wrapped = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                                    try {
+                                        wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                    } finally {
+                                        wrapped?.recycle()
+                                    }
+                                } finally {
+                                    hwBuffer.close()
+                                }
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
     }
 
     fun performBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)

@@ -240,6 +240,7 @@ fun LocalPilotApp(
                             onClearCustomCloudKey = viewModel::clearCustomCloudKey,
                             onToggleGuiGrounding = viewModel::toggleGuiGrounding,
                             onSaveGuiConfig = viewModel::saveGuiConfig,
+                            onTestGuiConnection = viewModel::testGuiConnection,
                             onClearCustomGuiKey = viewModel::clearCustomGuiKey,
                             onToggleAsrFallback = viewModel::toggleAsrFallback,
                             onTogglePreferCloudAsr = viewModel::togglePreferCloudAsr,

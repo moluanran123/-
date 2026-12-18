@@ -342,6 +342,13 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                     modelName = asrModel,
                     apiKey = activeAsrApiKey
                 )
+                FloatingPilotBridge.updateGuiConfig(
+                    enabled = guiEnabled,
+                    baseUrl = guiUrl,
+                    modelName = guiModel,
+                    apiKey = activeGuiApiKey,
+                    privacyRedaction = cloudPrivacy
+                )
 
                 _uiState.update { state ->
                     state.copy(
@@ -612,6 +619,30 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
             }
             _uiState.update { state ->
                 state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = "已清除独立视觉定位密钥，将默认复用云端主密钥"))
+            }
+        }
+    }
+
+    fun testGuiConnection() {
+        val cfg = _uiState.value.cloudConfig
+        val key = activeGuiApiKey
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    cloudConfig = it.cloudConfig.copy(
+                        isTestingConnection = true,
+                        lastTestNote = "正在测试视觉定位接口连通性 (${cfg.guiModelName})..."
+                    )
+                )
+            }
+            val (_, msg) = cloudPlanner.pingEndpoint(cfg.guiBaseUrl, key, cfg.guiModelName)
+            _uiState.update {
+                it.copy(
+                    cloudConfig = it.cloudConfig.copy(
+                        isTestingConnection = false,
+                        lastTestNote = msg
+                    )
+                )
             }
         }
     }
@@ -1153,20 +1184,25 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             is RoutedAction.ShortVideoControl -> {
-                val (ok, detailMsg) = AccessibilityExecutor.execute(action)
+                val outcome = AccessibilityExecutor.execute(action, cloudPlanner = cloudPlanner)
                 appendLog(
                     command = cmd,
-                    tier = ExecutionTier.FAST_INTENT,
-                    summary = if (ok) "无障碍执行：${action.actionLabel}" else "无障碍提示：${action.actionLabel}",
-                    detail = detailMsg,
+                    tier = if (outcome.usedVisionGrounding) ExecutionTier.CLOUD_HYBRID else ExecutionTier.FAST_INTENT,
+                    summary = if (outcome.success) {
+                        if (outcome.usedVisionGrounding) "视觉定位点击 (${outcome.modelUsed})" else "无障碍执行：${action.actionLabel}"
+                    } else {
+                        "无障碍提示：${action.actionLabel}"
+                    },
+                    detail = outcome.detail,
                     latency = LatencyBreakdown(
                         sttMs = sttLatencyMs,
                         routeMs = routeMs,
-                        totalMs = sttLatencyMs + routeMs
+                        cloudMs = outcome.cloudMs,
+                        totalMs = sttLatencyMs + routeMs + outcome.cloudMs
                     ),
-                    success = ok
+                    success = outcome.success
                 )
-                ok
+                outcome.success
             }
 
             is RoutedAction.UnmatchedLocal -> {
