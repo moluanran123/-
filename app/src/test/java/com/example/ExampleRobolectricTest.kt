@@ -18,4 +18,41 @@ class ExampleRobolectricTest {
     val appName = context.getString(R.string.app_name)
     assertTrue("Expected non-blank app_name", appName.isNotBlank())
   }
+
+  @Test
+  fun `intentRouter maps Douyin and cross-app accessibility gestures`() {
+    val router = com.example.engine.FastIntentRouter(
+      ApplicationProvider.getApplicationContext()
+    )
+    val next = router.route("下一个", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.NEXT_VIDEO,
+      next.gestureType
+    )
+
+    val like = router.route("帮我点赞呀", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.DOUBLE_TAP_LIKE,
+      like.gestureType
+    )
+
+    val comments = router.route("打开评论", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.OPEN_COMMENTS,
+      comments.gestureType
+    )
+
+    val back = router.route("返回", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.GLOBAL_BACK,
+      back.gestureType
+    )
+
+    val clickNode = router.route("点击搜索", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.CLICK_TEXT_NODE,
+      clickNode.gestureType
+    )
+    org.junit.Assert.assertEquals("搜索", clickNode.targetText)
+  }
 }

@@ -17,6 +17,9 @@ object FloatingPilotBridge {
     private val _isOverlayRunning = MutableStateFlow(false)
     val isOverlayRunning: StateFlow<Boolean> = _isOverlayRunning.asStateFlow()
 
+    private val _isAccessibilityEnabled = MutableStateFlow(false)
+    val isAccessibilityEnabled: StateFlow<Boolean> = _isAccessibilityEnabled.asStateFlow()
+
     private val _continuousMode = MutableStateFlow(true)
     val continuousMode: StateFlow<Boolean> = _continuousMode.asStateFlow()
 
@@ -70,6 +73,10 @@ object FloatingPilotBridge {
 
     fun setOverlayRunning(running: Boolean) {
         _isOverlayRunning.value = running
+    }
+
+    fun setAccessibilityEnabled(enabled: Boolean) {
+        _isAccessibilityEnabled.value = enabled
     }
 
     fun setContinuousMode(enabled: Boolean) {

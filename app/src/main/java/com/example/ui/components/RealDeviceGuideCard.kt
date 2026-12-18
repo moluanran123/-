@@ -43,11 +43,13 @@ fun RealDeviceGuideCard(
     hasAudioPermission: Boolean,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasAccessibilityPermission: Boolean,
     hasCloudKey: Boolean,
     onDeviceSttSupported: Boolean,
     onRequestAudioPermission: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenAppSettingsForBattery: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -56,9 +58,10 @@ fun RealDeviceGuideCard(
     val readyCount = listOf(
         hasAudioPermission,
         hasOverlayPermission,
-        hasNotificationPermission
+        hasNotificationPermission,
+        hasAccessibilityPermission
     ).count { it }
-    val allCoreReady = readyCount == 3
+    val allCoreReady = readyCount == 4
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -95,9 +98,9 @@ fun RealDeviceGuideCard(
                         )
                         Text(
                             text = if (allCoreReady) {
-                                "基础权限 3/3 已就绪 · 点右侧展开真机 3 步玩法"
+                                "核心权限 4/4 已就绪 · 点右侧展开真机玩法与说明"
                             } else {
-                                "基础权限 $readyCount/3 就绪 · 点右侧一键补齐并查看教程"
+                                "核心权限 $readyCount/4 就绪 · 点右侧一键补齐无障碍/悬浮窗"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -153,12 +156,25 @@ fun RealDeviceGuideCard(
                     )
 
                     ChecklistRow(
+                        done = hasAccessibilityPermission,
+                        title = "4. 无障碍跨应用手势权限（刷抖音必备）",
+                        subtitle = if (hasAccessibilityPermission) {
+                            "已开启，切到抖音可语音「下一个」「点赞」「打开评论」「返回」"
+                        } else {
+                            "点右侧前往 系统无障碍 → 已下载的应用 → 开启 LocalPilot（若提示受限，先在下方应用设置右上角允许受限制设置）"
+                        },
+                        actionLabel = if (hasAccessibilityPermission) null else "去开启",
+                        onAction = onOpenAccessibilitySettings,
+                        testTag = "guide_grant_accessibility_button"
+                    )
+
+                    ChecklistRow(
                         done = hasCloudKey,
-                        title = "4. 云端复杂口语 / 控件定位密钥（可选）",
+                        title = "5. 云端复杂口语 / 控件定位密钥（可选）",
                         subtitle = if (hasCloudKey) {
                             "已安全加密配置，支持复杂口语规划与纯图标准星定位"
                         } else {
-                            "不填也能纯本地打开抖音/微信与看菜单；想解锁复杂搭配和纯图标定位请在下方「云端卡片」填入 Key"
+                            "不填也能纯本地离线识音与刷抖音；想解锁复杂口语和纯图标定位请在下方「云端卡片」填入 Key"
                         },
                         actionLabel = null,
                         onAction = {},
@@ -213,7 +229,7 @@ fun RealDeviceGuideCard(
 
                     PlaybookBlock(
                         title = "场景 A · 悬浮窗边刷抖音/快手边喊指令",
-                        detail = "在下方悬浮窗卡片打开「抗外放误触发」和「小派唤醒词」（不戴耳机时防视频声音误触）→ 点「开启实时中文语音悬浮窗」→ 切去抖音后说「小派 打开微信」或随时喊「停止」中止。"
+                        detail = "先开启下方「纯本地离线语音模型」和「无障碍服务」→ 点「开启实时中文语音悬浮窗」→ 切去抖音后说「小派 下一个」「小派 点赞」「小派 打开评论」「小派 返回」即可真实滑动点赞，说「停止」随时中止。"
                     )
 
                     PlaybookBlock(
@@ -222,8 +238,8 @@ fun RealDeviceGuideCard(
                     )
 
                     PlaybookBlock(
-                        title = "场景 C · 为什么不强行自动点击其他 App？",
-                        detail = "本应用严格遵守应用安全规范，不申请高危无障碍权限；在「沙盒」Tab 可零风险测试多步点菜、二次确认与支付拦截。若你自己手机开了无线调试（ADB），可在「识图」页一键复制生成的 input tap 坐标指令自用测试。"
+                        title = "场景 C · 本地资金围栏与高危确认保护",
+                        detail = "即使用户开启了侧载无障碍手势，所有「支付、转账、付款、结算」按钮依然会被本地资金围栏强制阻断，不会自动触发扣款。"
                     )
                 }
             }

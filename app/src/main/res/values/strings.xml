@@ -10,4 +10,6 @@
     <string name="floating_channel_name">实时中文语音悬浮窗</string>
     <string name="floating_notification_title">LocalPilot 实时中文语音待命中</string>
     <string name="floating_notification_text">全程本地离线识别 · 点击悬浮窗说话，说「停止」可取消操作</string>
+    <string name="accessibility_service_label">LocalPilot 跨应用智控无障碍</string>
+    <string name="accessibility_service_description">用于执行语音触发的抖音刷视频手势、双击点赞、返回及安全控件点击（仅在用户主动触发时执行，支付操作仍受本地安全围栏拦截）。</string>
 </resources>

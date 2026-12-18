@@ -33,6 +33,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.accessibility.AccessibilityExecutor
 import com.example.engine.AntiInterferenceFilter
 import com.example.engine.FastIntentRouter
 import com.example.engine.NaturalCommandNormalizer
@@ -387,13 +388,23 @@ class FloatingVoiceService : Service() {
         pendingDispatchJob?.cancel()
         pendingDispatchJob = serviceScope.launch {
             try {
-                updateStatusBadge("0.9s 可撤回", Color.parseColor("#FFB74D"))
+                val isFastGesture = action is RoutedAction.ShortVideoControl && (
+                    action.gestureType == RoutedAction.AccessibilityGestureType.NEXT_VIDEO ||
+                        action.gestureType == RoutedAction.AccessibilityGestureType.PREVIOUS_VIDEO ||
+                        action.gestureType == RoutedAction.AccessibilityGestureType.DOUBLE_TAP_LIKE ||
+                        action.gestureType == RoutedAction.AccessibilityGestureType.PLAY_PAUSE ||
+                        action.gestureType == RoutedAction.AccessibilityGestureType.SCROLL_DOWN ||
+                        action.gestureType == RoutedAction.AccessibilityGestureType.SCROLL_UP
+                    )
+                val waitTotalMs = if (isFastGesture) 240L else 900L
+                val waitLabel = if (isFastGesture) "极速手势" else "0.9s 可撤回"
+                updateStatusBadge(waitLabel, Color.parseColor("#FFB74D"))
                 updateTranscript("即将执行「$cmd」（点击或说「停止」取消）")
                 bufferProgressBar?.visibility = View.VISIBLE
                 bufferProgressBar?.progress = 0
-                val steps = 12
+                val steps = 8
                 for (i in 1..steps) {
-                    delay(900L / steps)
+                    delay(waitTotalMs / steps)
                     bufferProgressBar?.progress = (i * 100) / steps
                 }
                 bufferProgressBar?.visibility = View.GONE
@@ -437,18 +448,22 @@ class FloatingVoiceService : Service() {
                     }
 
                     is RoutedAction.ShortVideoControl -> {
-                        updateStatusBadge("手势已识别", Color.parseColor("#00E5FF"))
-                        updateTranscript("识别成功：${action.actionLabel}（需无障碍手势才可滑动第三方应用）")
+                        val (ok, detailMsg) = AccessibilityExecutor.execute(action)
+                        updateStatusBadge(
+                            if (ok) "手势已执行" else "需开无障碍",
+                            if (ok) Color.parseColor("#2EE6A6") else Color.parseColor("#FFB74D")
+                        )
+                        updateTranscript(detailMsg)
                         FloatingPilotBridge.emitLog(
                             ExecutionLogEntry(
                                 id = UUID.randomUUID().toString(),
                                 timestamp = nowTimestamp(),
                                 command = cmd,
                                 tier = ExecutionTier.FAST_INTENT,
-                                summary = "刷视频指令：${action.actionLabel}",
-                                detail = action.description,
+                                summary = if (ok) "无障碍执行：${action.actionLabel}" else "无障碍未就绪：${action.actionLabel}",
+                                detail = detailMsg,
                                 latency = LatencyBreakdown(sttMs = sttMs, routeMs = routeMs, totalMs = sttMs + routeMs),
-                                success = true
+                                success = ok
                             )
                         )
                     }

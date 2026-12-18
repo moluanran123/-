@@ -28,10 +28,28 @@ sealed class RoutedAction {
         val description: String
     ) : RoutedAction()
 
+    enum class AccessibilityGestureType {
+        NEXT_VIDEO,
+        PREVIOUS_VIDEO,
+        DOUBLE_TAP_LIKE,
+        PLAY_PAUSE,
+        OPEN_COMMENTS,
+        FAVORITE_VIDEO,
+        FOLLOW_AUTHOR,
+        SCROLL_DOWN,
+        SCROLL_UP,
+        GLOBAL_BACK,
+        GLOBAL_HOME,
+        DISMISS_POPUP_OR_SKIP_AD,
+        CLICK_TEXT_NODE
+    }
+
     data class ShortVideoControl(
         val command: String,
         val actionLabel: String,
-        val description: String
+        val description: String,
+        val gestureType: AccessibilityGestureType = AccessibilityGestureType.NEXT_VIDEO,
+        val targetText: String = ""
     ) : RoutedAction()
 
     data class UnmatchedLocal(
@@ -92,18 +110,90 @@ class FastIntentRouter(private val context: Context) {
         val cmd = NaturalCommandNormalizer.normalize(rawCommand).ifEmpty { rawCommand.trim() }
         val lower = cmd.lowercase()
 
-        // 0. Short-video swipe / playback gesture intent
+        // 0. Short-video & cross-app accessibility gesture intents (order-sensitive)
+        if (lower == "返回桌面" || lower == "回桌面" || lower == "回到桌面" || lower == "回到主页" || lower == "回主页") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "返回手机桌面",
+                description = "无障碍全局返回桌面 (GLOBAL_ACTION_HOME)",
+                gestureType = RoutedAction.AccessibilityGestureType.GLOBAL_HOME
+            )
+        }
+        if (lower == "跳过广告" || lower == "跳过" || lower == "关闭弹窗" || lower == "关弹窗" || lower == "关掉弹窗") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "跳过广告 / 关闭弹窗",
+                description = "查找当前界面「跳过/关闭/我知道了」控件并安全点击",
+                gestureType = RoutedAction.AccessibilityGestureType.DISMISS_POPUP_OR_SKIP_AD
+            )
+        }
+        if (lower == "打开评论" || lower == "看评论" || lower == "评论区" || lower == "评论") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "打开评论区",
+                description = "在当前视频页查找并点击评论按钮",
+                gestureType = RoutedAction.AccessibilityGestureType.OPEN_COMMENTS,
+                targetText = "评论"
+            )
+        }
+        if (lower == "收藏" || lower == "收藏视频" || lower == "点收藏") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "收藏当前内容",
+                description = "查找并点击「收藏」按钮",
+                gestureType = RoutedAction.AccessibilityGestureType.FAVORITE_VIDEO,
+                targetText = "收藏"
+            )
+        }
+        if (lower == "关注" || lower == "点关注" || lower == "关注作者") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "关注当前作者",
+                description = "查找并点击「关注」按钮",
+                gestureType = RoutedAction.AccessibilityGestureType.FOLLOW_AUTHOR,
+                targetText = "关注"
+            )
+        }
+        if (lower == "返回" || lower == "后退" || lower == "返回上一页" || lower == "返回上一步") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "返回上一页",
+                description = "无障碍全局返回 (GLOBAL_ACTION_BACK)",
+                gestureType = RoutedAction.AccessibilityGestureType.GLOBAL_BACK
+            )
+        }
+        if (lower.contains("往下翻") || lower.contains("向下翻") || lower == "下翻页" || lower == "下滑一屏") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "向下翻页滚动",
+                description = "无障碍向上拖拽翻看下方内容",
+                gestureType = RoutedAction.AccessibilityGestureType.SCROLL_DOWN
+            )
+        }
+        if (lower.contains("往上翻") || lower.contains("向上翻") || lower == "上翻页") {
+            return RoutedAction.ShortVideoControl(
+                command = cmd,
+                actionLabel = "向上翻页滚动",
+                description = "无障碍向下拖拽翻看上方内容",
+                gestureType = RoutedAction.AccessibilityGestureType.SCROLL_UP
+            )
+        }
         if (AntiInterferenceFilter.isShortVideoGestureCommand(cmd)) {
-            val label = when {
-                lower.contains("下") || lower.contains("滑走") || lower.contains("换") -> "上滑切换下一条视频"
-                lower.contains("上") || lower.contains("回") -> "下滑返回上一条视频"
-                lower.contains("点赞") || lower.contains("双击") -> "双击点赞当前视频"
-                else -> "暂停/播放当前视频"
+            val (label, gType) = when {
+                lower.contains("下") || lower.contains("滑走") || lower.contains("换") || lower == "上滑" ->
+                    "上滑切换下一条视频" to RoutedAction.AccessibilityGestureType.NEXT_VIDEO
+                lower.contains("上") || lower.contains("回") || lower == "下滑" ->
+                    "下滑返回上一条视频" to RoutedAction.AccessibilityGestureType.PREVIOUS_VIDEO
+                lower.contains("点赞") || lower.contains("双击") || lower.contains("赞") || lower.contains("喜欢") || lower.contains("红心") ->
+                    "双击点赞当前视频" to RoutedAction.AccessibilityGestureType.DOUBLE_TAP_LIKE
+                else ->
+                    "暂停/播放当前视频" to RoutedAction.AccessibilityGestureType.PLAY_PAUSE
             }
             return RoutedAction.ShortVideoControl(
                 command = cmd,
                 actionLabel = label,
-                description = "已通过抗外放过滤识别短指令「$label」。跨应用向抖音注入滑动手势需要无障碍服务（未在本 Creator Program 合规版中启用），确认侧载自用后即可接入。"
+                description = "通过无障碍服务执行「$label」手势（抖音/快手通用）",
+                gestureType = gType
             )
         }
 
@@ -251,9 +341,27 @@ class FastIntentRouter(private val context: Context) {
             )
         }
 
+        // 5. Generic cross-app node click ("点击搜索" / "点一下取消") after Sandbox/App rules
+        if (lower.startsWith("点击") || lower.startsWith("点一下") || lower.startsWith("按一下")) {
+            val nodeTarget = cmd
+                .removePrefix("点一下")
+                .removePrefix("按一下")
+                .removePrefix("点击")
+                .trim()
+            if (nodeTarget.isNotEmpty() && !NaturalCommandNormalizer.isVagueDeicticTarget(nodeTarget)) {
+                return RoutedAction.ShortVideoControl(
+                    command = cmd,
+                    actionLabel = "点击「$nodeTarget」",
+                    description = "跨应用无障碍查找并安全点击「$nodeTarget」",
+                    gestureType = RoutedAction.AccessibilityGestureType.CLICK_TEXT_NODE,
+                    targetText = nodeTarget
+                )
+            }
+        }
+
         return RoutedAction.UnmatchedLocal(
             command = cmd,
-            suggestion = "口语归一化结果：「$cmd」。未匹配到系统 Intent 或沙盒节点，请尝试「帮我打开抖音呀」「筛选拉面然后点第二个」「帮我点一下最便宜的拉面呗」。"
+            suggestion = "口语归一化结果：「$cmd」。未匹配到系统 Intent 或沙盒节点，请尝试「帮我打开抖音呀」「下一个」「点赞」「筛选拉面然后点第二个」。"
         )
     }
 

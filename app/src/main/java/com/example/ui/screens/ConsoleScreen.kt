@@ -88,10 +88,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.accessibility.PilotAccessibilityService
 import com.example.engine.SpeechRecognitionState
 import com.example.model.ExecutionLogEntry
 import com.example.model.ExecutionTier
+import com.example.overlay.FloatingPilotBridge
 import com.example.overlay.FloatingVoiceService
 import com.example.ui.LocalPilotUiState
 
@@ -158,6 +161,11 @@ fun ConsoleScreen(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasAccessibilitySystemEnabled by remember {
+        mutableStateOf(PilotAccessibilityService.isServiceEnabledInSystem(context))
+    }
+    val bridgeAccessibilityConnected by FloatingPilotBridge.isAccessibilityEnabled.collectAsStateWithLifecycle()
+    val hasAccessibilityPermission = bridgeAccessibilityConnected || hasAccessibilitySystemEnabled
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -172,6 +180,7 @@ fun ConsoleScreen(
                         context,
                         Manifest.permission.POST_NOTIFICATIONS
                     ) == PackageManager.PERMISSION_GRANTED
+                hasAccessibilitySystemEnabled = PilotAccessibilityService.isServiceEnabledInSystem(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -308,6 +317,7 @@ fun ConsoleScreen(
                     hasAudioPermission = hasAudioPermission,
                     hasOverlayPermission = hasOverlayPermission,
                     hasNotificationPermission = hasNotificationPermission,
+                    hasAccessibilityPermission = hasAccessibilityPermission,
                     hasCloudKey = uiState.cloudConfig.hasApiKey,
                     onDeviceSttSupported = onDeviceSttSupported,
                     onRequestAudioPermission = {
@@ -324,6 +334,9 @@ fun ConsoleScreen(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
+                    },
+                    onOpenAccessibilitySettings = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
                     onOpenAppSettingsForBattery = {
                         val intent = Intent(
@@ -473,6 +486,15 @@ fun ConsoleScreen(
                                     modifier = Modifier.testTag("notification_permission_chip")
                                 )
                             }
+                            AssistChip(
+                                onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                },
+                                label = {
+                                    Text(if (hasAccessibilityPermission) "无障碍：已开启" else "点此开启无障碍（刷抖音必备）")
+                                },
+                                modifier = Modifier.testTag("accessibility_permission_chip")
+                            )
                         }
 
                         Row(

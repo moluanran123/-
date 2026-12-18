@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.accessibility.AccessibilityExecutor
 import com.example.engine.CloudGuiGroundingResult
 import com.example.engine.CloudLlmPlanner
 import com.example.engine.CloudOcrAnswerResult
@@ -1152,19 +1153,20 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             is RoutedAction.ShortVideoControl -> {
+                val (ok, detailMsg) = AccessibilityExecutor.execute(action)
                 appendLog(
                     command = cmd,
                     tier = ExecutionTier.FAST_INTENT,
-                    summary = "刷视频指令：${action.actionLabel}",
-                    detail = action.description,
+                    summary = if (ok) "无障碍执行：${action.actionLabel}" else "无障碍提示：${action.actionLabel}",
+                    detail = detailMsg,
                     latency = LatencyBreakdown(
                         sttMs = sttLatencyMs,
                         routeMs = routeMs,
                         totalMs = sttLatencyMs + routeMs
                     ),
-                    success = true
+                    success = ok
                 )
-                true
+                ok
             }
 
             is RoutedAction.UnmatchedLocal -> {
