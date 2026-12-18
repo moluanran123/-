@@ -42,8 +42,26 @@ data class CloudConfigUiState(
     val guiBaseUrl: String = "https://open.bigmodel.cn/api/paas/v4",
     val guiModelName: String = "autoglm-phone",
     val hasCustomGuiKey: Boolean = false,
+    val asrFallbackEnabled: Boolean = true,
+    val preferCloudAsr: Boolean = false,
+    val asrBaseUrl: String = "https://api.siliconflow.cn/v1",
+    val asrModelName: String = "FunAudioLLM/SenseVoiceSmall",
+    val hasCustomAsrKey: Boolean = false,
     val isTestingConnection: Boolean = false,
     val lastTestNote: String? = null
+)
+
+data class LocalOfflineAsrUiState(
+    val preferLocalOfflineAsr: Boolean = true,
+    val isModelReady: Boolean = false,
+    val hasModelFile: Boolean = false,
+    val hasTokensFile: Boolean = false,
+    val modelSizeMb: Double = 0.0,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadStageLabel: String = "",
+    val selectedMirrorId: String = "HF_MIRROR",
+    val statusNote: String? = null
 )
 
 data class ExecutionLogEntry(

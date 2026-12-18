@@ -21,8 +21,10 @@ import com.example.engine.CloudPlanResult
 import com.example.engine.FastIntentRouter
 import com.example.engine.HardwareTelemetryProvider
 import com.example.engine.KeystoreCipher
+import com.example.engine.LocalOfflineAsrManager
 import com.example.engine.LocalVisionOcrEngine
 import com.example.engine.NaturalCommandNormalizer
+import com.example.engine.OfflineModelMirror
 import com.example.engine.OnDeviceSpeechController
 import com.example.engine.PaymentGuardrail
 import com.example.engine.RoutedAction
@@ -34,6 +36,7 @@ import com.example.model.ExecutionLogEntry
 import com.example.model.ExecutionTier
 import com.example.model.InstalledAppEntry
 import com.example.model.LatencyBreakdown
+import com.example.model.LocalOfflineAsrUiState
 import com.example.model.MenuAnalysisResult
 import com.example.model.PendingConfirmation
 import com.example.model.PipelineStepItem
@@ -77,6 +80,7 @@ data class LocalPilotUiState(
     val bluetoothProtectEnabled: Boolean = true,
     val thermalSaverEnabled: Boolean = true,
     val cloudConfig: CloudConfigUiState = CloudConfigUiState(),
+    val localAsr: LocalOfflineAsrUiState = LocalOfflineAsrUiState(),
     val pendingCommandLabel: String? = null,
     val pendingProgress: Float = 0f,
     val pendingConfirmation: PendingConfirmation? = null,
@@ -250,14 +254,25 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
     private val prefGuiModelKey = stringPreferencesKey("cloud_gui_model_name")
     private val prefGuiApiKeyEncKey = stringPreferencesKey("cloud_gui_api_key_encrypted")
 
+    private val prefAsrFallbackEnabledKey = booleanPreferencesKey("cloud_asr_fallback_enabled")
+    private val prefPreferCloudAsrKey = booleanPreferencesKey("cloud_asr_prefer_direct")
+    private val prefAsrBaseUrlKey = stringPreferencesKey("cloud_asr_base_url")
+    private val prefAsrModelKey = stringPreferencesKey("cloud_asr_model_name")
+    private val prefAsrApiKeyEncKey = stringPreferencesKey("cloud_asr_api_key_encrypted")
+
+    private val prefPreferLocalOfflineAsrKey = booleanPreferencesKey("local_offline_asr_prefer")
+    private val prefLocalAsrMirrorKey = stringPreferencesKey("local_offline_asr_mirror")
+
     private val _uiState = MutableStateFlow(LocalPilotUiState())
     val uiState: StateFlow<LocalPilotUiState> = _uiState.asStateFlow()
 
     val speechState: StateFlow<SpeechRecognitionState> = speechController.state
 
     private var activeDispatchJob: Job? = null
+    private var localAsrDownloadJob: Job? = null
     private var activeCloudApiKey: String = ""
     private var activeGuiApiKey: String = ""
+    private var activeAsrApiKey: String = ""
 
     init {
         viewModelScope.launch {
@@ -291,6 +306,18 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                 val decryptedGuiKey = if (guiEncKey.isNotEmpty()) KeystoreCipher.decrypt(guiEncKey) else ""
                 activeGuiApiKey = decryptedGuiKey.ifBlank { resolvedKey }
 
+                val asrFallback = prefs[prefAsrFallbackEnabledKey] ?: true
+                val preferCloudAsr = prefs[prefPreferCloudAsrKey] ?: false
+                val asrUrl = prefs[prefAsrBaseUrlKey] ?: "https://api.siliconflow.cn/v1"
+                val asrModel = prefs[prefAsrModelKey] ?: "FunAudioLLM/SenseVoiceSmall"
+                val asrEncKey = prefs[prefAsrApiKeyEncKey].orEmpty()
+                val decryptedAsrKey = if (asrEncKey.isNotEmpty()) KeystoreCipher.decrypt(asrEncKey) else ""
+                activeAsrApiKey = decryptedAsrKey.ifBlank { resolvedKey }
+
+                val preferLocalOffline = prefs[prefPreferLocalOfflineAsrKey] ?: true
+                val selectedMirror = prefs[prefLocalAsrMirrorKey] ?: OfflineModelMirror.HF_MIRROR.name
+                val localFilesStatus = LocalOfflineAsrManager.inspectModelFiles(appContext)
+
                 val keySource = when {
                     decryptedUserKey.isNotBlank() -> "本地 KeyStore 加密密钥"
                     buildKey.isNotBlank() -> "AI Studio Secrets 构建密钥"
@@ -303,12 +330,31 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                 FloatingPilotBridge.setShortVideoFilter(shortFilter)
                 FloatingPilotBridge.setBluetoothMediaProtect(btProtect)
                 FloatingPilotBridge.setThermalSaverEnabled(thermalSaver)
+                FloatingPilotBridge.updateLocalAsrStatus(
+                    preferLocal = preferLocalOffline,
+                    modelReady = localFilesStatus.isReady
+                )
+                FloatingPilotBridge.updateAsrConfig(
+                    fallbackEnabled = asrFallback,
+                    preferCloud = preferCloudAsr,
+                    baseUrl = asrUrl,
+                    modelName = asrModel,
+                    apiKey = activeAsrApiKey
+                )
 
                 _uiState.update { state ->
                     state.copy(
                         preDispatchBufferEnabled = preDispatch,
                         bluetoothProtectEnabled = btProtect,
                         thermalSaverEnabled = thermalSaver,
+                        localAsr = state.localAsr.copy(
+                            preferLocalOfflineAsr = preferLocalOffline,
+                            isModelReady = localFilesStatus.isReady,
+                            hasModelFile = localFilesStatus.hasModelFile,
+                            hasTokensFile = localFilesStatus.hasTokensFile,
+                            modelSizeMb = localFilesStatus.totalSizeMb,
+                            selectedMirrorId = selectedMirror
+                        ),
                         cloudConfig = state.cloudConfig.copy(
                             enabled = cloudEnabled,
                             baseUrl = cloudUrl,
@@ -320,7 +366,12 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                             guiGroundingEnabled = guiEnabled,
                             guiBaseUrl = guiUrl,
                             guiModelName = guiModel,
-                            hasCustomGuiKey = decryptedGuiKey.isNotBlank()
+                            hasCustomGuiKey = decryptedGuiKey.isNotBlank(),
+                            asrFallbackEnabled = asrFallback,
+                            preferCloudAsr = preferCloudAsr,
+                            asrBaseUrl = asrUrl,
+                            asrModelName = asrModel,
+                            hasCustomAsrKey = decryptedAsrKey.isNotBlank()
                         )
                     )
                 }
@@ -562,6 +613,234 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                 state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = "已清除独立视觉定位密钥，将默认复用云端主密钥"))
             }
         }
+    }
+
+    fun toggleAsrFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            appContext.pilotDataStore.edit { it[prefAsrFallbackEnabledKey] = enabled }
+        }
+    }
+
+    fun togglePreferCloudAsr(enabled: Boolean) {
+        viewModelScope.launch {
+            appContext.pilotDataStore.edit { it[prefPreferCloudAsrKey] = enabled }
+        }
+    }
+
+    fun saveAsrConfig(baseUrl: String, modelName: String, rawApiKeyInput: String) {
+        val urlCheck = cloudPlanner.validateEndpointUrl(baseUrl)
+        if (urlCheck is CloudLlmPlanner.UrlValidationResult.Invalid) {
+            _uiState.update { state ->
+                state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = "ASR 接口无效：${urlCheck.message}"))
+            }
+            return
+        }
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        val cleanModel = modelName.trim().ifEmpty { "FunAudioLLM/SenseVoiceSmall" }
+        val trimmedKey = rawApiKeyInput.trim()
+
+        viewModelScope.launch {
+            var encryptFailed = false
+            appContext.pilotDataStore.edit { prefs ->
+                prefs[prefAsrBaseUrlKey] = cleanUrl
+                prefs[prefAsrModelKey] = cleanModel
+                if (trimmedKey.isNotEmpty()) {
+                    val encrypted = KeystoreCipher.encrypt(trimmedKey)
+                    if (encrypted != null) {
+                        prefs[prefAsrApiKeyEncKey] = encrypted
+                    } else {
+                        encryptFailed = true
+                    }
+                }
+            }
+            val note = when {
+                encryptFailed -> "ASR 配置已保存，但语音密钥加密失败，请重试。"
+                trimmedKey.isNotEmpty() -> "已通过 KeyStore 加密保存语音识别密钥：$cleanModel"
+                else -> "已更新中文语音识别模型：$cleanModel（未单独填密钥时复用主密钥）"
+            }
+            _uiState.update { state ->
+                state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = note))
+            }
+        }
+    }
+
+    fun clearCustomAsrKey() {
+        viewModelScope.launch {
+            appContext.pilotDataStore.edit { prefs ->
+                prefs.remove(prefAsrApiKeyEncKey)
+            }
+            _uiState.update { state ->
+                state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = "已清除独立语音识别密钥，将默认复用云端主密钥"))
+            }
+        }
+    }
+
+    fun togglePreferLocalOfflineAsr(enabled: Boolean) {
+        FloatingPilotBridge.updateLocalAsrStatus(
+            preferLocal = enabled,
+            modelReady = _uiState.value.localAsr.isModelReady
+        )
+        viewModelScope.launch {
+            appContext.pilotDataStore.edit { it[prefPreferLocalOfflineAsrKey] = enabled }
+        }
+    }
+
+    fun selectLocalAsrMirror(mirror: OfflineModelMirror) {
+        viewModelScope.launch {
+            appContext.pilotDataStore.edit { it[prefLocalAsrMirrorKey] = mirror.name }
+        }
+    }
+
+    fun downloadLocalOfflineAsrModel() {
+        if (localAsrDownloadJob?.isActive == true) return
+        val mirror = OfflineModelMirror.entries.firstOrNull {
+            it.name == _uiState.value.localAsr.selectedMirrorId
+        } ?: OfflineModelMirror.HF_MIRROR
+
+        localAsrDownloadJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    localAsr = state.localAsr.copy(
+                        isDownloading = true,
+                        downloadProgress = 0.01f,
+                        downloadStageLabel = "正在连接 ${mirror.label}...",
+                        statusNote = null
+                    )
+                )
+            }
+            val result = LocalOfflineAsrManager.downloadModelBundle(appContext, mirror) { stage, frac, _, _ ->
+                _uiState.update { state ->
+                    state.copy(
+                        localAsr = state.localAsr.copy(
+                            downloadProgress = frac,
+                            downloadStageLabel = stage
+                        )
+                    )
+                }
+            }
+            result.fold(
+                onSuccess = { filesStatus ->
+                    FloatingPilotBridge.updateLocalAsrStatus(
+                        preferLocal = _uiState.value.localAsr.preferLocalOfflineAsr,
+                        modelReady = filesStatus.isReady
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            localAsr = state.localAsr.copy(
+                                isDownloading = false,
+                                downloadProgress = 1f,
+                                downloadStageLabel = "",
+                                isModelReady = filesStatus.isReady,
+                                hasModelFile = filesStatus.hasModelFile,
+                                hasTokensFile = filesStatus.hasTokensFile,
+                                modelSizeMb = filesStatus.totalSizeMb,
+                                statusNote = "SenseVoice 离线中文模型已就绪！现在点击说话或开启悬浮窗即可 100% 断网本地识别。"
+                            )
+                        )
+                    }
+                    refreshDeviceSpecs()
+                },
+                onFailure = { err ->
+                    val note = if (err is CancellationException) {
+                        "已取消离线语音模型下载"
+                    } else {
+                        "下载失败：${err.message ?: "请检查网络或切换镜像源重试"}"
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            localAsr = state.localAsr.copy(
+                                isDownloading = false,
+                                downloadProgress = 0f,
+                                downloadStageLabel = "",
+                                statusNote = note
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelLocalAsrDownload() {
+        localAsrDownloadJob?.cancel()
+        localAsrDownloadJob = null
+        _uiState.update { state ->
+            state.copy(
+                localAsr = state.localAsr.copy(
+                    isDownloading = false,
+                    downloadProgress = 0f,
+                    downloadStageLabel = "",
+                    statusNote = "已取消离线语音模型下载"
+                )
+            )
+        }
+    }
+
+    fun importLocalOfflineAsrFiles(uris: List<Uri>) {
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(localAsr = state.localAsr.copy(statusNote = "正在校验并导入本地模型文件..."))
+            }
+            val result = LocalOfflineAsrManager.importPickedFiles(appContext, uris)
+            result.fold(
+                onSuccess = { filesStatus ->
+                    FloatingPilotBridge.updateLocalAsrStatus(
+                        preferLocal = _uiState.value.localAsr.preferLocalOfflineAsr,
+                        modelReady = filesStatus.isReady
+                    )
+                    val note = if (filesStatus.isReady) {
+                        "导入成功！SenseVoice 离线中文引擎已就绪。"
+                    } else {
+                        val missing = buildList {
+                            if (!filesStatus.hasModelFile) add("model.int8.onnx")
+                            if (!filesStatus.hasTokensFile) add("tokens.txt")
+                        }.joinToString("、")
+                        "已导入部分文件，还缺少：$missing"
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            localAsr = state.localAsr.copy(
+                                isModelReady = filesStatus.isReady,
+                                hasModelFile = filesStatus.hasModelFile,
+                                hasTokensFile = filesStatus.hasTokensFile,
+                                modelSizeMb = filesStatus.totalSizeMb,
+                                statusNote = note
+                            )
+                        )
+                    }
+                    refreshDeviceSpecs()
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            localAsr = state.localAsr.copy(
+                                statusNote = "导入失败：${err.message ?: "文件无效"}"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deleteLocalOfflineAsrModel() {
+        val status = LocalOfflineAsrManager.deleteModelFiles(appContext)
+        FloatingPilotBridge.updateLocalAsrStatus(
+            preferLocal = _uiState.value.localAsr.preferLocalOfflineAsr,
+            modelReady = false
+        )
+        _uiState.update { state ->
+            state.copy(
+                localAsr = state.localAsr.copy(
+                    isModelReady = status.isReady,
+                    hasModelFile = status.hasModelFile,
+                    hasTokensFile = status.hasTokensFile,
+                    modelSizeMb = status.totalSizeMb,
+                    statusNote = "已删除本地离线语音模型并释放存储空间"
+                )
+            )
+        }
+        refreshDeviceSpecs()
     }
 
     fun clearExecutionLogs() {

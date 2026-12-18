@@ -198,12 +198,7 @@ class FloatingVoiceService : Service() {
                     is SpeechRecognitionState.Listening -> {
                         updateMicVisual(active = true)
                         if (pendingConfirmCommand == null) {
-                            val label = if (state.isOnDeviceEngine) {
-                                "端侧中文语音聆听中..."
-                            } else {
-                                "离线中文语音聆听中..."
-                            }
-                            updateTranscript(label)
+                            updateTranscript(state.engineLabel)
                         }
                     }
                     is SpeechRecognitionState.Partial -> {

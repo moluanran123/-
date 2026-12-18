@@ -43,6 +43,7 @@ googleid = "1.1.1"
 kotlinxSerializationJson = "1.8.0"
 mlkitTextRecognition = "16.0.1"
 mlkitTextRecognitionChinese = "16.0.1"
+sherpaOnnx = "v2.0.4"
 
 
 [libraries]
@@ -100,6 +101,7 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 mlkit-text-recognition-chinese = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitTextRecognitionChinese" }
+sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 
 
 [plugins]

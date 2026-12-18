@@ -44,6 +44,27 @@ object FloatingPilotBridge {
     private val _liveTranscript = MutableStateFlow("点击麦克风，喊「小派 + 指令」控制")
     val liveTranscript: StateFlow<String> = _liveTranscript.asStateFlow()
 
+    private val _preferLocalOfflineAsr = MutableStateFlow(true)
+    val preferLocalOfflineAsr: StateFlow<Boolean> = _preferLocalOfflineAsr.asStateFlow()
+
+    private val _localAsrModelReady = MutableStateFlow(false)
+    val localAsrModelReady: StateFlow<Boolean> = _localAsrModelReady.asStateFlow()
+
+    private val _asrFallbackEnabled = MutableStateFlow(true)
+    val asrFallbackEnabled: StateFlow<Boolean> = _asrFallbackEnabled.asStateFlow()
+
+    private val _preferCloudAsr = MutableStateFlow(false)
+    val preferCloudAsr: StateFlow<Boolean> = _preferCloudAsr.asStateFlow()
+
+    private val _asrBaseUrl = MutableStateFlow("https://api.siliconflow.cn/v1")
+    val asrBaseUrl: StateFlow<String> = _asrBaseUrl.asStateFlow()
+
+    private val _asrModelName = MutableStateFlow("FunAudioLLM/SenseVoiceSmall")
+    val asrModelName: StateFlow<String> = _asrModelName.asStateFlow()
+
+    @Volatile
+    private var asrApiKeyInternal: String = ""
+
     private val _events = MutableSharedFlow<FloatingBridgeEvent>(extraBufferCapacity = 32)
     val events: SharedFlow<FloatingBridgeEvent> = _events.asSharedFlow()
 
@@ -77,6 +98,40 @@ object FloatingPilotBridge {
 
     fun setShortVideoFilter(enabled: Boolean) {
         _shortVideoFilter.value = enabled
+    }
+
+    fun updateLocalAsrStatus(preferLocal: Boolean, modelReady: Boolean) {
+        _preferLocalOfflineAsr.value = preferLocal
+        _localAsrModelReady.value = modelReady
+    }
+
+    fun canUseLocalOfflineAsr(context: android.content.Context): Boolean {
+        if (!_preferLocalOfflineAsr.value) return false
+        val ready = _localAsrModelReady.value || com.example.engine.LocalOfflineAsrManager.inspectModelFiles(context).isReady
+        if (ready && !_localAsrModelReady.value) {
+            _localAsrModelReady.value = true
+        }
+        return ready
+    }
+
+    fun updateAsrConfig(
+        fallbackEnabled: Boolean,
+        preferCloud: Boolean,
+        baseUrl: String,
+        modelName: String,
+        apiKey: String
+    ) {
+        _asrFallbackEnabled.value = fallbackEnabled
+        _preferCloudAsr.value = preferCloud
+        _asrBaseUrl.value = baseUrl
+        _asrModelName.value = modelName
+        asrApiKeyInternal = apiKey
+    }
+
+    fun currentAsrApiKey(): String = asrApiKeyInternal
+
+    fun canUseCloudAsr(): Boolean {
+        return (_asrFallbackEnabled.value || _preferCloudAsr.value) && asrApiKeyInternal.isNotBlank()
     }
 
     fun updateAudioRouteLabel(label: String) {

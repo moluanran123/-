@@ -62,6 +62,10 @@ fun CloudApiConfigCard(
     onToggleGuiGrounding: (Boolean) -> Unit,
     onSaveGuiConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
     onClearCustomGuiKey: () -> Unit,
+    onToggleAsrFallback: (Boolean) -> Unit,
+    onTogglePreferCloudAsr: (Boolean) -> Unit,
+    onSaveAsrConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
+    onClearCustomAsrKey: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -75,11 +79,25 @@ fun CloudApiConfigCard(
     var guiApiKeyInput by remember { mutableStateOf("") }
     var showGuiApiKey by remember { mutableStateOf(false) }
 
-    LaunchedEffect(cloudConfig.baseUrl, cloudConfig.modelName, cloudConfig.guiBaseUrl, cloudConfig.guiModelName) {
+    var asrBaseUrlInput by remember(cloudConfig.asrBaseUrl) { mutableStateOf(cloudConfig.asrBaseUrl) }
+    var asrModelInput by remember(cloudConfig.asrModelName) { mutableStateOf(cloudConfig.asrModelName) }
+    var asrApiKeyInput by remember { mutableStateOf("") }
+    var showAsrApiKey by remember { mutableStateOf(false) }
+
+    LaunchedEffect(
+        cloudConfig.baseUrl,
+        cloudConfig.modelName,
+        cloudConfig.guiBaseUrl,
+        cloudConfig.guiModelName,
+        cloudConfig.asrBaseUrl,
+        cloudConfig.asrModelName
+    ) {
         if (baseUrlInput.isBlank()) baseUrlInput = cloudConfig.baseUrl
         if (modelInput.isBlank()) modelInput = cloudConfig.modelName
         if (guiBaseUrlInput.isBlank()) guiBaseUrlInput = cloudConfig.guiBaseUrl
         if (guiModelInput.isBlank()) guiModelInput = cloudConfig.guiModelName
+        if (asrBaseUrlInput.isBlank()) asrBaseUrlInput = cloudConfig.asrBaseUrl
+        if (asrModelInput.isBlank()) asrModelInput = cloudConfig.asrModelName
     }
 
     val isReady = cloudConfig.enabled && cloudConfig.hasApiKey
@@ -482,6 +500,149 @@ fun CloudApiConfigCard(
                                     .testTag("clear_gui_key_button")
                             ) {
                                 Text("清除视觉密钥")
+                            }
+                        }
+                    }
+
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "中文语音识别兜底 (SenseVoiceSmall · 解决国行 Code 5)",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "当 ColorOS 拦截系统语音服务时，自动改用内置麦克风 VAD + 极速中文语音识别",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = cloudConfig.asrFallbackEnabled,
+                            onCheckedChange = onToggleAsrFallback,
+                            modifier = Modifier.testTag("asr_fallback_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "优先直连 SenseVoice 语音识别",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "跳过系统 SpeechRecognizer 握手，直接以硅基流动 SenseVoiceSmall 秒级转写",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = cloudConfig.preferCloudAsr,
+                            onCheckedChange = onTogglePreferCloudAsr,
+                            modifier = Modifier.testTag("prefer_cloud_asr_switch")
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = {
+                                asrBaseUrlInput = "https://api.siliconflow.cn/v1"
+                                asrModelInput = "FunAudioLLM/SenseVoiceSmall"
+                            },
+                            label = { Text("硅基流动 SenseVoiceSmall（中文方言/标点强）") },
+                            modifier = Modifier.testTag("asr_preset_sensevoice")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = asrBaseUrlInput,
+                        onValueChange = { asrBaseUrlInput = it },
+                        label = { Text("语音识别接口 Base URL (HTTPS)") },
+                        placeholder = { Text("https://api.siliconflow.cn/v1") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asr_base_url_field")
+                    )
+
+                    OutlinedTextField(
+                        value = asrModelInput,
+                        onValueChange = { asrModelInput = it },
+                        label = { Text("语音识别模型 (/audio/transcriptions)") },
+                        placeholder = { Text("FunAudioLLM/SenseVoiceSmall") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asr_model_field")
+                    )
+
+                    OutlinedTextField(
+                        value = asrApiKeyInput,
+                        onValueChange = { asrApiKeyInput = it },
+                        label = {
+                            Text(
+                                if (cloudConfig.hasCustomAsrKey) {
+                                    "独立语音识别密钥（已 KeyStore 加密）"
+                                } else {
+                                    "语音识别 API Key（硅基流动密钥；主密钥为硅基流动时可留空）"
+                                }
+                            )
+                        },
+                        placeholder = { Text("若上方主接口用 DeepSeek，可在此单独填入硅基流动 sk-...") },
+                        singleLine = true,
+                        visualTransformation = if (showAsrApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showAsrApiKey = !showAsrApiKey }) {
+                                Icon(
+                                    imageVector = if (showAsrApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showAsrApiKey) "隐藏语音密钥" else "显示语音密钥"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("asr_api_key_field")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                onSaveAsrConfig(asrBaseUrlInput, asrModelInput, asrApiKeyInput)
+                                asrApiKeyInput = ""
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("save_asr_config_button")
+                        ) {
+                            Text("保存语音识别配置")
+                        }
+                        if (cloudConfig.hasCustomAsrKey) {
+                            OutlinedButton(
+                                onClick = onClearCustomAsrKey,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("clear_asr_key_button")
+                            ) {
+                                Text("清除语音密钥")
                             }
                         }
                     }

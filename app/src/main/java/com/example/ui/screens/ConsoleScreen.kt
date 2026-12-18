@@ -122,6 +122,16 @@ fun ConsoleScreen(
     onToggleGuiGrounding: (Boolean) -> Unit,
     onSaveGuiConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
     onClearCustomGuiKey: () -> Unit,
+    onToggleAsrFallback: (Boolean) -> Unit,
+    onTogglePreferCloudAsr: (Boolean) -> Unit,
+    onSaveAsrConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
+    onClearCustomAsrKey: () -> Unit,
+    onTogglePreferLocalAsr: (Boolean) -> Unit,
+    onSelectLocalAsrMirror: (com.example.engine.OfflineModelMirror) -> Unit,
+    onDownloadLocalAsr: () -> Unit,
+    onCancelLocalAsrDownload: () -> Unit,
+    onImportLocalAsrFiles: (List<Uri>) -> Unit,
+    onDeleteLocalAsrModel: () -> Unit,
     onCommandInputChanged: (String) -> Unit,
     onStartVoice: () -> Unit,
     onStopAll: () -> Unit,
@@ -322,6 +332,19 @@ fun ConsoleScreen(
                         )
                         context.startActivity(intent)
                     }
+                )
+            }
+
+            // 1.3 Pure Local Offline SenseVoice Model Card
+            item {
+                com.example.ui.components.LocalOfflineAsrCard(
+                    localAsr = uiState.localAsr,
+                    onTogglePreferLocal = onTogglePreferLocalAsr,
+                    onSelectMirror = onSelectLocalAsrMirror,
+                    onStartDownload = onDownloadLocalAsr,
+                    onCancelDownload = onCancelLocalAsrDownload,
+                    onImportFiles = onImportLocalAsrFiles,
+                    onDeleteModel = onDeleteLocalAsrModel
                 )
             }
 
@@ -660,7 +683,11 @@ fun ConsoleScreen(
                     onClearCustomKey = onClearCustomCloudKey,
                     onToggleGuiGrounding = onToggleGuiGrounding,
                     onSaveGuiConfig = onSaveGuiConfig,
-                    onClearCustomGuiKey = onClearCustomGuiKey
+                    onClearCustomGuiKey = onClearCustomGuiKey,
+                    onToggleAsrFallback = onToggleAsrFallback,
+                    onTogglePreferCloudAsr = onTogglePreferCloudAsr,
+                    onSaveAsrConfig = onSaveAsrConfig,
+                    onClearCustomAsrKey = onClearCustomAsrKey
                 )
             }
 
@@ -748,11 +775,7 @@ fun ConsoleScreen(
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
                                             Text(
-                                                text = if (speechState.isOnDeviceEngine) {
-                                                    "正在通过本地 On-Device 语音引擎聆听..."
-                                                } else {
-                                                    "正在聆听中文语音指令（离线优先）..."
-                                                },
+                                                text = "正在聆听：${speechState.engineLabel}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                                             )

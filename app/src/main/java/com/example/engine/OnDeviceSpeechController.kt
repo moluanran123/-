@@ -2,6 +2,7 @@ package com.example.engine
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -12,16 +13,23 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import com.example.model.AudioRouteStatus
+import com.example.overlay.FloatingPilotBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 sealed class SpeechRecognitionState {
     data object Idle : SpeechRecognitionState()
-    data class Listening(val isOnDeviceEngine: Boolean, val rmsDb: Float = 0f) : SpeechRecognitionState()
+    data class Listening(val isOnDeviceEngine: Boolean, val rmsDb: Float = 0f, val engineLabel: String = "系统端侧语音") : SpeechRecognitionState()
     data class Partial(val text: String, val rmsDb: Float) : SpeechRecognitionState()
     data class Error(val message: String, val errorCode: Int = -1) : SpeechRecognitionState()
 }
@@ -30,11 +38,14 @@ class OnDeviceSpeechController(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val cloudAsrPlanner = CloudLlmPlanner()
 
     private val _state = MutableStateFlow<SpeechRecognitionState>(SpeechRecognitionState.Idle)
     val state: StateFlow<SpeechRecognitionState> = _state.asStateFlow()
 
     private var recognizer: SpeechRecognizer? = null
+    private var vadJob: Job? = null
     private var listenStartElapsedMs: Long = 0L
     private var lastRmsDb: Float = 0f
     private var onFinalResultCallback: ((String, Long) -> Unit)? = null
@@ -45,11 +56,38 @@ class OnDeviceSpeechController(private val context: Context) {
     private val legacyFocusListener = AudioManager.OnAudioFocusChangeListener { }
 
     fun isOnDeviceSupported(): Boolean {
+        if (LocalOfflineAsrManager.inspectModelFiles(context).isReady) {
+            return true
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
         } else {
             false
         }
+    }
+
+    private fun isSystemOnDeviceSupported(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        } else {
+            false
+        }
+    }
+
+    fun detectAvailableSpeechServices(): List<String> {
+        val pm = context.packageManager
+        val queryIntent = Intent(RecognitionService.SERVICE_INTERFACE)
+        val services = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentServices(queryIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentServices(queryIntent, 0)
+        }
+        return services.mapNotNull { info ->
+            val pkg = info.serviceInfo?.packageName ?: return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+            if (label.isNotEmpty()) "$label ($pkg)" else pkg
+        }.distinct()
     }
 
     fun isAnyRecognizerAvailable(): Boolean {
@@ -102,14 +140,59 @@ class OnDeviceSpeechController(private val context: Context) {
         onFinalResultCallback = onResult
         onCycleEndedCallback = onCycleEnded
 
-        val useOnDevice = isOnDeviceSupported()
+        if (FloatingPilotBridge.canUseLocalOfflineAsr(context)) {
+            startLocalOfflineSenseVoiceSession(duckMediaAudio, protectBluetoothMediaQuality)
+            return
+        }
+
+        if (FloatingPilotBridge.preferCloudAsr.value && FloatingPilotBridge.canUseCloudAsr()) {
+            startCloudVadSenseVoiceSession(duckMediaAudio, protectBluetoothMediaQuality)
+            return
+        }
+
+        val canTryOnDevice = isSystemOnDeviceSupported()
+        startSystemSpeechAttempt(
+            useOnDevice = canTryOnDevice,
+            allowStandardRetry = canTryOnDevice,
+            duckMediaAudio = duckMediaAudio,
+            protectBluetoothMediaQuality = protectBluetoothMediaQuality
+        )
+    }
+
+    private fun startSystemSpeechAttempt(
+        useOnDevice: Boolean,
+        allowStandardRetry: Boolean,
+        duckMediaAudio: Boolean,
+        protectBluetoothMediaQuality: Boolean
+    ) {
         val sr = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            try {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } catch (_: Throwable) {
+                null
+            }
         } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
+            try {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } catch (_: Throwable) {
+                null
+            }
         } else {
-            _state.value = SpeechRecognitionState.Error("当前系统未安装中文离线语音识别服务，请检查系统语音引擎设置。")
-            onCycleEndedCallback?.invoke(false, -1)
+            null
+        }
+
+        if (sr == null) {
+            if (FloatingPilotBridge.canUseCloudAsr()) {
+                startCloudVadSenseVoiceSession(duckMediaAudio, protectBluetoothMediaQuality)
+                return
+            }
+            val services = detectAvailableSpeechServices()
+            val svcText = if (services.isEmpty()) "0 个系统语音服务" else services.joinToString(" / ")
+            _state.value = SpeechRecognitionState.Error(
+                "国行系统未开启可用语音引擎（检测到：$svcText）。请在控制台「云端配置」开启 SenseVoice 语音识别或填 API Key 即可免系统识别直接语音控制。",
+                SpeechRecognizer.ERROR_CLIENT
+            )
+            onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_CLIENT)
             return
         }
 
@@ -123,7 +206,11 @@ class OnDeviceSpeechController(private val context: Context) {
         recognizer = sr
         lastRmsDb = 0f
         listenStartElapsedMs = SystemClock.elapsedRealtime()
-        _state.value = SpeechRecognitionState.Listening(isOnDeviceEngine = useOnDevice, rmsDb = 0f)
+        _state.value = SpeechRecognitionState.Listening(
+            isOnDeviceEngine = useOnDevice,
+            rmsDb = 0f,
+            engineLabel = if (useOnDevice) "系统端侧中文语音" else "系统标准语音通道"
+        )
 
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -149,16 +236,44 @@ class OnDeviceSpeechController(private val context: Context) {
                 if (protectBluetoothMediaQuality) {
                     releaseBluetoothScoIfStuck()
                 }
+                cleanupRecognizer()
+
+                val isCapabilityError = error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == 12 || // ERROR_LANGUAGE_NOT_SUPPORTED
+                    error == 13 || // ERROR_LANGUAGE_UNAVAILABLE
+                    error == SpeechRecognizer.ERROR_SERVER
+
+                // Stage 1 -> Stage 2: If ColorOS stub failed on on-device mode, retry once using standard OEM SpeechRecognizer without EXTRA_PREFER_OFFLINE
+                if (useOnDevice && allowStandardRetry && isCapabilityError) {
+                    startSystemSpeechAttempt(
+                        useOnDevice = false,
+                        allowStandardRetry = false,
+                        duckMediaAudio = duckMediaAudio,
+                        protectBluetoothMediaQuality = protectBluetoothMediaQuality
+                    )
+                    return
+                }
+
+                // Stage 2 -> Stage 3: If ColorOS still blocks system SpeechRecognizer (Code 5), fall back to built-in AudioRecord VAD + SenseVoiceSmall
+                if (isCapabilityError && FloatingPilotBridge.canUseCloudAsr()) {
+                    startCloudVadSenseVoiceSession(duckMediaAudio, protectBluetoothMediaQuality)
+                    return
+                }
+
+                val services = if (isCapabilityError) detectAvailableSpeechServices() else emptyList()
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH -> "未识别到清晰中文语音"
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "语音输入超时"
                     SpeechRecognizer.ERROR_AUDIO -> "麦克风采集失败（可能被系统语音助手占用）"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "缺少录音权限"
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "语音识别器正忙，稍候自动重试"
+                    SpeechRecognizer.ERROR_CLIENT, 12, 13 -> {
+                        val svcHint = if (services.isEmpty()) "系统无可用语音服务" else "当前服务：${services.first()}"
+                        "国行系统语音服务受限 (Code $error · $svcHint)。建议点击主控台「纯本地离线模型」一键下载，或开启云端 SenseVoice 兜底！"
+                    }
                     else -> "中文语音识别暂不可用 (Code $error)"
                 }
                 _state.value = SpeechRecognitionState.Error(msg, error)
-                cleanupRecognizer()
                 onCycleEndedCallback?.invoke(false, error)
             }
 
@@ -191,22 +306,167 @@ class OnDeviceSpeechController(private val context: Context) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
 
+        // Keep extras strictly compatible with domestic OEM RecognitionServices (do NOT pass string to EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "zh-CN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            if (useOnDevice) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             sr.startListening(intent)
         } catch (t: Throwable) {
             abandonMediaDucking()
-            _state.value = SpeechRecognitionState.Error("无法启动中文语音识别：${t.message ?: "未知错误"}")
             cleanupRecognizer()
-            onCycleEndedCallback?.invoke(false, -1)
+            if (useOnDevice && allowStandardRetry) {
+                startSystemSpeechAttempt(
+                    useOnDevice = false,
+                    allowStandardRetry = false,
+                    duckMediaAudio = duckMediaAudio,
+                    protectBluetoothMediaQuality = protectBluetoothMediaQuality
+                )
+            } else if (FloatingPilotBridge.canUseCloudAsr()) {
+                startCloudVadSenseVoiceSession(duckMediaAudio, protectBluetoothMediaQuality)
+            } else {
+                _state.value = SpeechRecognitionState.Error("无法启动中文语音识别：${t.message ?: "未知错误"}")
+                onCycleEndedCallback?.invoke(false, -1)
+            }
+        }
+    }
+
+    private fun startLocalOfflineSenseVoiceSession(
+        duckMediaAudio: Boolean,
+        protectBluetoothMediaQuality: Boolean
+    ) {
+        vadJob?.cancel()
+        if (protectBluetoothMediaQuality) {
+            releaseBluetoothScoIfStuck()
+        }
+        if (duckMediaAudio) {
+            requestMediaDucking()
+        }
+
+        vadJob = controllerScope.launch {
+            _state.value = SpeechRecognitionState.Listening(
+                isOnDeviceEngine = true,
+                rmsDb = -2f,
+                engineLabel = "纯本地离线 SenseVoice 聆听中..."
+            )
+            val capture = VadAudioRecorder.captureSingleUtterance(context) { db ->
+                lastRmsDb = db
+                val cur = _state.value
+                if (cur is SpeechRecognitionState.Listening) {
+                    _state.value = cur.copy(rmsDb = db)
+                }
+            }
+            abandonMediaDucking()
+            if (protectBluetoothMediaQuality) {
+                releaseBluetoothScoIfStuck()
+            }
+
+            when (capture) {
+                is VadCaptureResult.SilenceTimeout -> {
+                    _state.value = SpeechRecognitionState.Idle
+                    onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_NO_MATCH)
+                }
+                is VadCaptureResult.Error -> {
+                    _state.value = SpeechRecognitionState.Error(capture.message, SpeechRecognizer.ERROR_AUDIO)
+                    onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_AUDIO)
+                }
+                is VadCaptureResult.Captured -> {
+                    _state.value = SpeechRecognitionState.Partial("正在本地离线转写中文...", lastRmsDb)
+                    when (val localOut = LocalOfflineAsrManager.transcribePcm16(context, capture.pcmSamples)) {
+                        is LocalAsrTranscribeResult.Success -> {
+                            _state.value = SpeechRecognitionState.Idle
+                            if (localOut.text.isNotEmpty()) {
+                                onFinalResultCallback?.invoke(localOut.text, localOut.latencyMs)
+                                onCycleEndedCallback?.invoke(true, 0)
+                            } else {
+                                onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_NO_MATCH)
+                            }
+                        }
+                        is LocalAsrTranscribeResult.Failure -> {
+                            _state.value = SpeechRecognitionState.Error(localOut.reason, SpeechRecognizer.ERROR_CLIENT)
+                            onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_CLIENT)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startCloudVadSenseVoiceSession(
+        duckMediaAudio: Boolean,
+        protectBluetoothMediaQuality: Boolean
+    ) {
+        vadJob?.cancel()
+        if (protectBluetoothMediaQuality) {
+            releaseBluetoothScoIfStuck()
+        }
+        if (duckMediaAudio) {
+            requestMediaDucking()
+        }
+
+        val asrBaseUrl = FloatingPilotBridge.asrBaseUrl.value
+        val asrModel = FloatingPilotBridge.asrModelName.value
+        val asrKey = FloatingPilotBridge.currentAsrApiKey()
+
+        vadJob = controllerScope.launch {
+            _state.value = SpeechRecognitionState.Listening(
+                isOnDeviceEngine = false,
+                rmsDb = -2f,
+                engineLabel = "SenseVoice 麦采收音中..."
+            )
+            val capture = VadAudioRecorder.captureSingleUtterance(context) { db ->
+                lastRmsDb = db
+                val cur = _state.value
+                if (cur is SpeechRecognitionState.Listening) {
+                    _state.value = cur.copy(rmsDb = db)
+                }
+            }
+            abandonMediaDucking()
+            if (protectBluetoothMediaQuality) {
+                releaseBluetoothScoIfStuck()
+            }
+
+            when (capture) {
+                is VadCaptureResult.SilenceTimeout -> {
+                    _state.value = SpeechRecognitionState.Idle
+                    onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_NO_MATCH)
+                }
+                is VadCaptureResult.Error -> {
+                    _state.value = SpeechRecognitionState.Error(capture.message, SpeechRecognizer.ERROR_AUDIO)
+                    onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_AUDIO)
+                }
+                is VadCaptureResult.Captured -> {
+                    _state.value = SpeechRecognitionState.Partial("正在用 SenseVoice 极速转写...", lastRmsDb)
+                    when (
+                        val asrOut = cloudAsrPlanner.transcribeAudioWav(
+                            wavBytes = capture.wavBytes,
+                            baseUrl = asrBaseUrl,
+                            apiKey = asrKey,
+                            modelName = asrModel
+                        )
+                    ) {
+                        is CloudAsrResult.Success -> {
+                            _state.value = SpeechRecognitionState.Idle
+                            if (asrOut.text.isNotEmpty()) {
+                                onFinalResultCallback?.invoke(asrOut.text, asrOut.latencyMs)
+                                onCycleEndedCallback?.invoke(true, 0)
+                            } else {
+                                onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_NO_MATCH)
+                            }
+                        }
+                        is CloudAsrResult.Failure -> {
+                            _state.value = SpeechRecognitionState.Error(asrOut.reason, SpeechRecognizer.ERROR_NETWORK)
+                            onCycleEndedCallback?.invoke(false, SpeechRecognizer.ERROR_NETWORK)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -220,6 +480,8 @@ class OnDeviceSpeechController(private val context: Context) {
 
     private fun stopListeningInternal(protectBluetoothMediaQuality: Boolean) {
         onCycleEndedCallback = null
+        vadJob?.cancel()
+        vadJob = null
         abandonMediaDucking()
         if (protectBluetoothMediaQuality) {
             releaseBluetoothScoIfStuck()

@@ -161,4 +161,34 @@ class LocalPilotEngineTest {
         assertTrue(planner.isGuiGroundingQuery("帮我定位右上角关闭弹窗按钮"))
         assertFalse(planner.isGuiGroundingQuery("最便宜的拉面多少钱"))
     }
+
+    @Test
+    fun cloudPlanner_cleansSenseVoiceControlTags() {
+        val planner = CloudLlmPlanner()
+        assertEquals(
+            "打开抖音",
+            planner.cleanSenseVoiceTranscript("<|zh|><|NEUTRAL|><|Speech|><|woitn|>打开抖音")
+        )
+        assertEquals(
+            "帮我点最便宜的拉面",
+            planner.cleanSenseVoiceTranscript("<|zh|><|HAPPY|>帮我点最便宜的拉面")
+        )
+    }
+
+    @Test
+    fun vadRecorder_encodesValidPcm16WavHeader() {
+        val samples = ShortArray(160) { (it * 50 - 3000).toShort() }
+        val wav = com.example.engine.VadAudioRecorder.encodePcm16ToWav(samples, sampleRate = 16000)
+        assertEquals(44 + samples.size * 2, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+        assertEquals("fmt ", String(wav, 12, 4, Charsets.US_ASCII))
+        assertEquals("data", String(wav, 36, 4, Charsets.US_ASCII))
+
+        val payload = wav.copyOfRange(44, wav.size)
+        val decoded = com.example.engine.VadAudioRecorder.decodePcm16LeBytes(payload)
+        assertEquals(samples.size, decoded.size)
+        assertEquals(samples[0], decoded[0])
+        assertEquals(samples[159], decoded[159])
+    }
 }

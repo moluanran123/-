@@ -126,6 +126,7 @@ dependencies {
   // implementation(libs.logging.interceptor)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.mlkit.text.recognition.chinese)
+  implementation(libs.sherpa.onnx)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)

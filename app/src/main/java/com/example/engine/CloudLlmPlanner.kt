@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -91,6 +92,16 @@ sealed class CloudGuiGroundingResult {
 
     data class BlockedByPrivacy(val reason: String) : CloudGuiGroundingResult()
     data class Failure(val reason: String, val latencyMs: Long = 0L) : CloudGuiGroundingResult()
+}
+
+@Serializable
+data class CloudAsrResponse(
+    val text: String = ""
+)
+
+sealed class CloudAsrResult {
+    data class Success(val text: String, val latencyMs: Long, val modelUsed: String) : CloudAsrResult()
+    data class Failure(val reason: String, val latencyMs: Long = 0L) : CloudAsrResult()
 }
 
 class CloudLlmPlanner {
@@ -609,6 +620,74 @@ JSON 格式：
             }
         } catch (t: Throwable) {
             Result.failure(IllegalStateException(t.message ?: "网络请求异常"))
+        }
+    }
+
+    fun cleanSenseVoiceTranscript(raw: String): String {
+        return raw
+            .replace(Regex("""<\|[^|>]+\|>"""), "")
+            .trim()
+    }
+
+    suspend fun transcribeAudioWav(
+        wavBytes: ByteArray,
+        baseUrl: String,
+        apiKey: String,
+        modelName: String
+    ): CloudAsrResult = withContext(Dispatchers.IO) {
+        val validated = validateEndpointUrl(baseUrl)
+        if (validated is UrlValidationResult.Invalid) {
+            return@withContext CloudAsrResult.Failure(validated.message)
+        }
+        if (apiKey.isBlank()) {
+            return@withContext CloudAsrResult.Failure("尚未配置云端语音识别 API Key")
+        }
+        val valid = validated as UrlValidationResult.Valid
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val audioUrl = when {
+            cleanBase.endsWith("/audio/transcriptions") -> cleanBase
+            cleanBase.endsWith("/chat/completions") -> cleanBase.removeSuffix("/chat/completions") + "/audio/transcriptions"
+            else -> "$cleanBase/audio/transcriptions"
+        }
+        val model = modelName.trim().ifEmpty { "FunAudioLLM/SenseVoiceSmall" }
+
+        val start = SystemClock.elapsedRealtime()
+        try {
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("model", model)
+                .addFormDataPart(
+                    "file",
+                    "speech.wav",
+                    wavBytes.toRequestBody("audio/wav".toMediaType())
+                )
+                .build()
+
+            val request = Request.Builder()
+                .url(audioUrl)
+                .addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                .addHeader("Accept", "application/json")
+                .post(multipart)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                val bodyText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val hint = when (response.code) {
+                        401, 403 -> "语音接口 Key 无效 (HTTP ${response.code})"
+                        404 -> "语音接口路径不存在 (${valid.host} HTTP 404)"
+                        429 -> "语音识别请求过频 (HTTP 429)"
+                        else -> "云端语音识别错误 (HTTP ${response.code})"
+                    }
+                    return@withContext CloudAsrResult.Failure(hint, elapsed)
+                }
+                val parsed = json.decodeFromString<CloudAsrResponse>(bodyText)
+                val cleanText = cleanSenseVoiceTranscript(parsed.text)
+                CloudAsrResult.Success(text = cleanText, latencyMs = elapsed, modelUsed = model)
+            }
+        } catch (t: Throwable) {
+            CloudAsrResult.Failure(t.message ?: "语音识别请求异常")
         }
     }
 }
