@@ -42,7 +42,8 @@ sealed class RoutedAction {
         GLOBAL_HOME,
         DISMISS_POPUP_OR_SKIP_AD,
         CLICK_TEXT_NODE,
-        GUI_GROUNDING_TAP
+        GUI_GROUNDING_TAP,
+        OPEN_HOME_SHORTCUT
     }
 
     data class ShortVideoControl(
@@ -288,41 +289,69 @@ class FastIntentRouter(private val context: Context) {
             )
         }
 
-        // 4. Match installed apps by direct label or alias (or detect vague deictic like "打开这个东西")
-        if (lower.startsWith("打开") || lower.startsWith("启动") || lower.startsWith("open ")) {
-            val targetName = cmd
+        // 4. Match installed apps OR desktop WeChat mini-program shortcuts
+        if (lower.contains("小程序") || lower.startsWith("打开") || lower.startsWith("启动") ||
+            lower.startsWith("唤醒") || lower.startsWith("去首页打开") || lower.startsWith("在首页打开") ||
+            lower.startsWith("回桌面打开") || lower.startsWith("到首页打开") || lower.startsWith("open ")
+        ) {
+            val explicitMiniOrHome = isExplicitMiniProgramOrHomeCommand(lower)
+            val cleanedShortcut = extractHomeShortcutTarget(cmd)
+            val rawTarget = cmd
+                .removePrefix("去首页打开")
+                .removePrefix("在首页打开")
+                .removePrefix("回桌面打开")
+                .removePrefix("到首页打开")
                 .removePrefix("打开")
                 .removePrefix("启动")
+                .removePrefix("唤醒")
                 .removePrefix("open")
                 .trim()
                 .lowercase()
 
-            if (NaturalCommandNormalizer.isVagueDeicticTarget(targetName)) {
+            if (NaturalCommandNormalizer.isVagueDeicticTarget(rawTarget) ||
+                (explicitMiniOrHome && cleanedShortcut.isEmpty())
+            ) {
                 return RoutedAction.UnmatchedLocal(
                     command = cmd,
-                    suggestion = "已去除语气助词为「$cmd」，但「$targetName」指代不明确。没有屏幕上下文/无障碍焦点时无法猜出你想打开哪个物体；请直接说应用名（如「帮我打开抖音呀」），或切到「视觉问答」拍照让我看你指的是什么。"
+                    suggestion = if (explicitMiniOrHome && cleanedShortcut.isEmpty()) {
+                        "请说出具体要打开的桌面小程序名称，例如「打开瑞幸小程序」或「去首页打开乘车码」。"
+                    } else {
+                        "已去除语气助词为「$cmd」，但「$rawTarget」指代不明确；请直接说应用名或桌面小程序名（如「打开抖音」「打开瑞幸小程序」）。"
+                    }
                 )
             }
 
-            if (targetName.isNotEmpty()) {
-                val matchedApp = findBestMatchingApp(targetName, installedApps)
-                if (matchedApp != null) {
-                    val launchIntent = context.packageManager.getLaunchIntentForPackage(matchedApp.packageName)
-                    if (launchIntent != null) {
-                        return RoutedAction.LaunchAndroidIntent(
-                            intent = launchIntent,
-                            description = "口语清洗后零模型直达：${matchedApp.label} (${matchedApp.packageName})",
-                            targetLabel = matchedApp.label
-                        )
+            if (rawTarget.isNotEmpty()) {
+                // Only match standalone installed apps when the user didn't explicitly ask for a mini-program or home-screen shortcut
+                if (!explicitMiniOrHome) {
+                    val matchedApp = findBestMatchingApp(rawTarget, installedApps)
+                    if (matchedApp != null) {
+                        val launchIntent = context.packageManager.getLaunchIntentForPackage(matchedApp.packageName)
+                        if (launchIntent != null) {
+                            return RoutedAction.LaunchAndroidIntent(
+                                intent = launchIntent,
+                                description = "口语清洗后零模型直达：${matchedApp.label} (${matchedApp.packageName})",
+                                targetLabel = matchedApp.label
+                            )
+                        }
                     }
                 }
-                if (isVisualSpatialTarget(targetName)) {
+                if (isVisualSpatialTarget(rawTarget)) {
                     return RoutedAction.ShortVideoControl(
                         command = cmd,
-                        actionLabel = "视觉定位点击「$targetName」",
-                        description = "截屏并通过视觉模型定位「$targetName」坐标后无障碍点击",
+                        actionLabel = "视觉定位点击「$rawTarget」",
+                        description = "截屏并通过视觉模型定位「$rawTarget」坐标后无障碍点击",
                         gestureType = RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP,
                         targetText = cmd
+                    )
+                }
+                if (cleanedShortcut.isNotEmpty()) {
+                    return RoutedAction.ShortVideoControl(
+                        command = cmd,
+                        actionLabel = "回首页打开「$cleanedShortcut」",
+                        description = "自动返回桌面首页，跨页查找并点击桌面微信小程序快捷方式「$cleanedShortcut」（支持视觉兜底与本地坐标记忆）",
+                        gestureType = RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT,
+                        targetText = cleanedShortcut
                     )
                 }
             }
@@ -331,7 +360,7 @@ class FastIntentRouter(private val context: Context) {
         if (NaturalCommandNormalizer.isVagueDeicticTarget(cmd)) {
             return RoutedAction.UnmatchedLocal(
                 command = cmd,
-                suggestion = "检测到模糊指代「$cmd」，缺少当前屏幕视觉或焦点对象。请说出具体对象，或使用「视觉问答」拍照识别。"
+                suggestion = "检测到模糊指代「$cmd」，请说出具体的应用名、按钮或桌面小程序名称。"
             )
         }
 
@@ -379,8 +408,51 @@ class FastIntentRouter(private val context: Context) {
 
         return RoutedAction.UnmatchedLocal(
             command = cmd,
-            suggestion = "未匹配到本地直达规则：「$cmd」。可直接说「打开抖音」「下一个」「点赞」「打开评论」「点击右上角的叉号」「返回」。"
+            suggestion = "未匹配到本地直达规则：「$cmd」。可直接说「打开抖音」「打开瑞幸小程序」「下一个」「点赞」「打开评论」「返回」。"
         )
+    }
+
+    private fun isExplicitMiniProgramOrHomeCommand(lower: String): Boolean {
+        return lower.contains("小程序") ||
+            lower.contains("桌面") ||
+            lower.contains("首页") ||
+            lower.contains("主屏幕") ||
+            lower.startsWith("唤醒")
+    }
+
+    private fun extractHomeShortcutTarget(raw: String): String {
+        var s = raw.trim()
+        val leadPrefixes = listOf(
+            "帮我", "麻烦", "请", "去首页", "在首页", "到首页", "回桌面", "去桌面", "在桌面",
+            "主屏幕", "桌面上的", "桌面上", "首页里的", "首页里", "首页上的", "首页上", "首页的",
+            "打开", "启动", "唤醒", "进入", "点开", "open",
+            "桌面", "首页", "微信小程序", "微信里面的", "微信里的", "微信里", "微信的", "微信",
+            "小程序", "里面的", "里面", "上面的", "上面", "的", "里的", "上的"
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (p in leadPrefixes) {
+                if (s.startsWith(p, ignoreCase = true) && s.length >= p.length) {
+                    s = s.substring(p.length).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        val tailSuffixes = listOf("微信小程序", "小程序", "快捷方式", "图标", "桌面", "吧", "呀", "啊", "呢")
+        changed = true
+        while (changed) {
+            changed = false
+            for (sf in tailSuffixes) {
+                if (s.endsWith(sf, ignoreCase = true) && s.length >= sf.length) {
+                    s = s.substring(0, s.length - sf.length).trim()
+                    changed = true
+                    break
+                }
+            }
+        }
+        return s.replace(Regex("""^[，,。：:\s]+|[，,。：:\s]+$"""), "")
     }
 
     private fun isVisualLocationQuestion(lower: String): Boolean {

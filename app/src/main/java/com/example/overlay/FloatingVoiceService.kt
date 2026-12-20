@@ -424,13 +424,16 @@ class FloatingVoiceService : Service() {
 
                     is RoutedAction.ExecuteSandboxCommand, is RoutedAction.RouteToVisionQa -> {
                         updateStatusBadge("未匹配", Color.parseColor("#9CB0C9"))
-                        updateTranscript("未匹配跨应用操作：$cmd（可说「打开抖音」「点赞」「打开评论」「点击右上角的叉号」）")
+                        updateTranscript("未匹配跨应用操作：$cmd（可说「打开抖音」「打开瑞幸小程序」「点赞」「打开评论」）")
                     }
 
                     is RoutedAction.ShortVideoControl -> {
                         if (action.gestureType == RoutedAction.AccessibilityGestureType.GUI_GROUNDING_TAP) {
                             updateStatusBadge("视觉识图中", Color.parseColor("#00E5FF"))
                             updateTranscript("正在截屏并调用视觉模型定位「$cmd」...")
+                        } else if (action.gestureType == RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT) {
+                            updateStatusBadge("回首页找图标", Color.parseColor("#00E5FF"))
+                            updateTranscript("正在自动返回首页并跨页查找「${action.targetText}」...")
                         }
                         val outcome = AccessibilityExecutor.execute(
                             action = action,

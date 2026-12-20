@@ -106,4 +106,34 @@ class ExampleRobolectricTest {
       com.example.accessibility.VisualCoordCache.lookup(ctx, "com.ss.android.ugc.aweme", "评论")
     )
   }
+
+  @Test
+  fun `intentRouter maps WeChat mini-program home shortcuts cleanly`() {
+    val ctx = ApplicationProvider.getApplicationContext<Context>()
+    val router = com.example.engine.FastIntentRouter(ctx)
+
+    val luckin = router.route("打开瑞幸小程序", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT,
+      luckin.gestureType
+    )
+    org.junit.Assert.assertEquals("瑞幸", luckin.targetText)
+
+    val homeCode = router.route("去首页打开微信里面的健康码小程序", emptyList()) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT,
+      homeCode.gestureType
+    )
+    org.junit.Assert.assertEquals("健康码", homeCode.targetText)
+
+    val meituanMini = router.route(
+      "打开美团外卖小程序",
+      listOf(com.example.model.InstalledAppEntry(label = "美团", packageName = "com.sankuai.meituan"))
+    ) as com.example.engine.RoutedAction.ShortVideoControl
+    org.junit.Assert.assertEquals(
+      com.example.engine.RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT,
+      meituanMini.gestureType
+    )
+    org.junit.Assert.assertEquals("美团外卖", meituanMini.targetText)
+  }
 }

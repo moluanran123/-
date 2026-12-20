@@ -127,6 +127,28 @@ class PilotAccessibilityService : AccessibilityService() {
         )
     }
 
+    suspend fun swipeLauncherNextPage(): Boolean {
+        val (w, h) = screenDimensions()
+        return dispatchSwipe(
+            startX = w * 0.84f,
+            startY = h * 0.50f,
+            endX = w * 0.16f,
+            endY = h * 0.50f,
+            durationMs = 280L
+        )
+    }
+
+    suspend fun swipeLauncherPrevPage(): Boolean {
+        val (w, h) = screenDimensions()
+        return dispatchSwipe(
+            startX = w * 0.16f,
+            startY = h * 0.50f,
+            endX = w * 0.84f,
+            endY = h * 0.50f,
+            durationMs = 280L
+        )
+    }
+
     suspend fun doubleTapLike(): Boolean {
         val (w, h) = screenDimensions()
         val cx = w * 0.50f
@@ -175,6 +197,16 @@ class PilotAccessibilityService : AccessibilityService() {
             } catch (_: Throwable) {
             }
         }
+    }
+
+    fun isLikelyLauncherPackage(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        if (lower.isBlank()) return false
+        return lower.contains("launcher") ||
+            lower.contains("miui.home") ||
+            lower.contains("homescreen") ||
+            lower.contains("oplus.stdlauncher") ||
+            lower.contains("coloros.launcher")
     }
 
     fun captureWindowTreeSnapshot(): WindowTreeSnapshot? {
@@ -328,8 +360,102 @@ class PilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Searches the current launcher/home screen for a desktop shortcut or WeChat mini-program icon.
+     * Prioritizes exact label match, then substring match, while respecting PaymentGuardrail.
+     */
+    suspend fun clickLauncherShortcut(targetName: String): Pair<Boolean, String> {
+        val rawTarget = targetName.trim()
+        val normalizedTarget = rawTarget.replace(Regex("""\s+"""), "").lowercase()
+        if (normalizedTarget.isEmpty()) {
+            return false to "未指定要打开的桌面小程序名称"
+        }
+
+        val root = rootInActiveWindow
+            ?: return false to "当前桌面不可读取图标节点"
+
+        val (_, screenH) = screenDimensions()
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        collectNodes(root, candidates)
+
+        try {
+            var exactMatch: Pair<AccessibilityNodeInfo, String>? = null
+            var containsMatch: Pair<AccessibilityNodeInfo, String>? = null
+            var reverseMatch: Pair<AccessibilityNodeInfo, String>? = null
+
+            for (node in candidates) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                val label = text.ifEmpty { desc }
+                if (label.isEmpty() || label.length > 26) continue
+
+                if (PaymentGuardrail.inspectActionRisk(label).riskLevel == PaymentGuardrail.RiskLevel.HARD_BLOCKED) {
+                    continue
+                }
+
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                if (bounds.isEmpty || bounds.centerY() < screenH * 0.04f || bounds.centerY() > screenH * 0.96f) {
+                    continue
+                }
+
+                val normText = text.replace(Regex("""\s+"""), "").lowercase()
+                val normDesc = desc.replace(Regex("""\s+"""), "").lowercase()
+
+                val isExact = (normText.isNotEmpty() && normText == normalizedTarget) ||
+                    (normDesc.isNotEmpty() && normDesc == normalizedTarget)
+                val isContains = (normText.isNotEmpty() && normText.contains(normalizedTarget)) ||
+                    (normDesc.isNotEmpty() && normDesc.contains(normalizedTarget))
+                val isReverse = (normText.length >= 2 && normalizedTarget.contains(normText)) ||
+                    (normDesc.length >= 2 && normalizedTarget.contains(normDesc))
+
+                val hasClickable = findClickableAncestor(node) != null
+                if (isExact && (exactMatch == null || hasClickable)) {
+                    exactMatch = node to label.take(24)
+                    if (hasClickable) break
+                } else if (isContains && containsMatch == null && (hasClickable || text.length <= 16)) {
+                    containsMatch = node to label.take(24)
+                } else if (isReverse && reverseMatch == null && hasClickable) {
+                    reverseMatch = node to label.take(24)
+                }
+            }
+
+            val chosen = exactMatch ?: containsMatch ?: reverseMatch
+                ?: return false to "当前桌面页未找到「$rawTarget」快捷方式"
+
+            val (bestNode, bestLabel) = chosen
+            val clickable = findClickableAncestor(bestNode)
+            if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true to "已点击桌面小程序「$bestLabel」"
+            }
+
+            val bounds = Rect()
+            bestNode.getBoundsInScreen(bounds)
+            if (!bounds.isEmpty) {
+                val tapped = dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())
+                return if (tapped) {
+                    true to "已模拟点击桌面小程序「$bestLabel」"
+                } else {
+                    false to "手势点击「$bestLabel」未成功"
+                }
+            }
+            return false to "桌面图标「$bestLabel」暂不支持点击"
+        } finally {
+            candidates.forEach { node ->
+                try {
+                    if (node !== root) node.recycle()
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                root.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun collectNodes(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-        if (out.size >= 180) return
+        if (out.size >= 360) return
         out.add(node)
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue

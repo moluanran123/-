@@ -168,6 +168,157 @@ object AccessibilityExecutor {
                     onShowReticle = onShowReticle
                 )
             }
+
+            RoutedAction.AccessibilityGestureType.OPEN_HOME_SHORTCUT -> {
+                executeOpenHomeShortcut(
+                    service = service,
+                    targetName = action.targetText.ifBlank { action.command },
+                    cloudPlanner = cloudPlanner,
+                    beforeScreenshot = beforeScreenshot,
+                    afterScreenshot = afterScreenshot,
+                    onShowReticle = onShowReticle
+                )
+            }
+        }
+    }
+
+    private suspend fun executeOpenHomeShortcut(
+        service: PilotAccessibilityService,
+        targetName: String,
+        cloudPlanner: CloudLlmPlanner,
+        beforeScreenshot: (suspend () -> Unit)?,
+        afterScreenshot: (() -> Unit)?,
+        onShowReticle: (suspend (px: Float, py: Float, label: String, fromCache: Boolean) -> Unit)?
+    ): AccessibilityExecutionOutcome {
+        val target = targetName.trim()
+        if (target.isEmpty()) {
+            return AccessibilityExecutionOutcome(false, "未指定要打开的桌面微信小程序名称")
+        }
+
+        val initialPkg = service.activePackageName()
+        if (!service.performHome()) {
+            return AccessibilityExecutionOutcome(false, "无法执行返回桌面动作")
+        }
+        delay(600L)
+        var homePkg = service.activePackageName()
+        if (!service.isLikelyLauncherPackage(homePkg) && homePkg == initialPkg) {
+            delay(350L)
+            homePkg = service.activePackageName()
+        }
+
+        // 1. Check the landing Home page first (0 tokens)
+        val (landingOk, landingMsg) = service.clickLauncherShortcut(target)
+        if (landingOk) {
+            return AccessibilityExecutionOutcome(
+                success = true,
+                detail = "已回到桌面并打开：$landingMsg（0 Token）"
+            )
+        }
+
+        // 2. Press HOME a second time to jump to ColorOS/Android's default main Home page (首页)
+        val beforeSecondHome = service.captureWindowTreeSnapshot()
+        if (service.performHome()) {
+            delay(480L)
+            val afterSecondHome = service.captureWindowTreeSnapshot()
+            if (homePkg.isBlank() && afterSecondHome != null) {
+                homePkg = afterSecondHome.packageName
+            }
+            val changedToMainHome = afterSecondHome != null && beforeSecondHome != null &&
+                (afterSecondHome.nodeCount != beforeSecondHome.nodeCount ||
+                    afterSecondHome.textSignatureHash != beforeSecondHome.textSignatureHash)
+            if (changedToMainHome) {
+                val (mainOk, mainMsg) = service.clickLauncherShortcut(target)
+                if (mainOk) {
+                    return AccessibilityExecutionOutcome(
+                        success = true,
+                        detail = "已切换至首页并打开：$mainMsg（0 Token）"
+                    )
+                }
+            }
+        }
+
+        // 3. Swipe across launcher pages to the right (up to 3 pages)
+        var prevSnapshot = service.captureWindowTreeSnapshot()
+        for (page in 1..3) {
+            if (!service.swipeLauncherNextPage()) break
+            delay(460L)
+            val curPkg = service.activePackageName()
+            if (homePkg.isNotBlank() && curPkg.isNotBlank() && curPkg != homePkg &&
+                !service.isLikelyLauncherPackage(curPkg)
+            ) {
+                break
+            }
+            val curSnap = service.captureWindowTreeSnapshot()
+            if (prevSnapshot != null && curSnap != null &&
+                curSnap.nodeCount == prevSnapshot.nodeCount &&
+                curSnap.textSignatureHash == prevSnapshot.textSignatureHash
+            ) {
+                break // Reached rightmost page
+            }
+            prevSnapshot = curSnap
+            val (ok, msg) = service.clickLauncherShortcut(target)
+            if (ok) {
+                return AccessibilityExecutionOutcome(
+                    success = true,
+                    detail = "向右翻第 $page 页找到并打开：$msg（0 Token）"
+                )
+            }
+        }
+
+        // 4. Jump back to main Home page and swipe left (up to 2 pages), guarding against ColorOS 负一屏
+        service.performHome()
+        delay(480L)
+        prevSnapshot = service.captureWindowTreeSnapshot()
+        for (page in 1..2) {
+            if (!service.swipeLauncherPrevPage()) break
+            delay(460L)
+            val curPkg = service.activePackageName()
+            if (homePkg.isNotBlank() && curPkg.isNotBlank() && curPkg != homePkg) {
+                // Left the launcher (likely entered 负一屏 / 速览), bail back home safely
+                service.performHome()
+                delay(420L)
+                break
+            }
+            val curSnap = service.captureWindowTreeSnapshot()
+            if (prevSnapshot != null && curSnap != null &&
+                curSnap.nodeCount == prevSnapshot.nodeCount &&
+                curSnap.textSignatureHash == prevSnapshot.textSignatureHash
+            ) {
+                break
+            }
+            prevSnapshot = curSnap
+            val (ok, msg) = service.clickLauncherShortcut(target)
+            if (ok) {
+                return AccessibilityExecutionOutcome(
+                    success = true,
+                    detail = "向左翻第 $page 页找到并打开：$msg（0 Token）"
+                )
+            }
+        }
+
+        // 5. Return to default Home page and fall back to VisualCoordCache / Cloud VLM icon grounding
+        service.performHome()
+        delay(480L)
+        val fallback = executeCachedOrLiveGuiTap(
+            service = service,
+            targetKey = "桌面小程序_$target",
+            instruction = "请找到手机桌面首页上名为「$target」的微信小程序快捷方式图标（注意点击图标本体或文字上方）",
+            cloudPlanner = cloudPlanner,
+            beforeScreenshot = beforeScreenshot,
+            afterScreenshot = afterScreenshot,
+            onShowReticle = onShowReticle,
+            missHint = "跨页文字节点未找到「$target」"
+        )
+        return if (fallback.success) {
+            fallback
+        } else {
+            AccessibilityExecutionOutcome(
+                success = false,
+                detail = "已在桌面首页及相邻页未找到「$target」快捷方式。请确认已从微信「添加到桌面」且放在桌面页面（非折叠文件夹内）。${fallback.detail}",
+                usedVisionGrounding = fallback.usedVisionGrounding,
+                cloudMs = fallback.cloudMs,
+                modelUsed = fallback.modelUsed
+            )
         }
     }
 
