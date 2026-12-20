@@ -191,4 +191,41 @@ class LocalPilotEngineTest {
         assertEquals(samples[0], decoded[0])
         assertEquals(samples[159], decoded[159])
     }
+
+    @Test
+    fun screenChangeVerifier_detectsMeaningfulDelta() {
+        val base = com.example.accessibility.ScreenSignature(
+            width = 16,
+            height = 24,
+            lumaGrid = IntArray(384) { 40 }
+        )
+        val slightNoise = com.example.accessibility.ScreenSignature(
+            width = 16,
+            height = 24,
+            lumaGrid = IntArray(384) { 42 }
+        )
+        val drawerOpened = com.example.accessibility.ScreenSignature(
+            width = 16,
+            height = 24,
+            lumaGrid = IntArray(384) { idx -> if (idx >= 192) 220 else 40 }
+        )
+        assertFalse(com.example.accessibility.ScreenChangeVerifier.compareSignatures(base, slightNoise).changed)
+        assertTrue(com.example.accessibility.ScreenChangeVerifier.compareSignatures(base, drawerOpened).changed)
+    }
+
+    @Test
+    fun visualCoordCache_normalizesEquivalentCommands() {
+        assertEquals(
+            "评论",
+            com.example.accessibility.VisualCoordCache.canonicalTargetKey("帮我打开评论区呀")
+        )
+        assertEquals(
+            "评论",
+            com.example.accessibility.VisualCoordCache.canonicalTargetKey("点击评论")
+        )
+        assertEquals(
+            "右上角关闭叉号",
+            com.example.accessibility.VisualCoordCache.canonicalTargetKey("点击右上角的叉号")
+        )
+    }
 }

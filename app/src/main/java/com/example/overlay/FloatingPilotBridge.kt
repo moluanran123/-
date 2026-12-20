@@ -35,7 +35,7 @@ object FloatingPilotBridge {
     private val _thermalCooldownMs = MutableStateFlow(650L)
     val thermalCooldownMs: StateFlow<Long> = _thermalCooldownMs.asStateFlow()
 
-    private val _requireWakeWord = MutableStateFlow(true)
+    private val _requireWakeWord = MutableStateFlow(false)
     val requireWakeWord: StateFlow<Boolean> = _requireWakeWord.asStateFlow()
 
     private val _shortVideoFilter = MutableStateFlow(true)
@@ -44,7 +44,7 @@ object FloatingPilotBridge {
     private val _audioRouteLabel = MutableStateFlow("机身扬声器")
     val audioRouteLabel: StateFlow<String> = _audioRouteLabel.asStateFlow()
 
-    private val _liveTranscript = MutableStateFlow("点击麦克风，喊「小派 + 指令」控制")
+    private val _liveTranscript = MutableStateFlow("点击麦克风，直接说话即刻执行")
     val liveTranscript: StateFlow<String> = _liveTranscript.asStateFlow()
 
     private val _preferLocalOfflineAsr = MutableStateFlow(true)

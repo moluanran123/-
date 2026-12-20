@@ -145,11 +145,72 @@ class PilotAccessibilityService : AccessibilityService() {
         return dispatchTap(w * 0.50f, h * 0.48f)
     }
 
-    suspend fun tapNormalized(normX: Int, normY: Int): Boolean {
+    fun normalizedToPixels(normX: Int, normY: Int): Pair<Float, Float> {
         val (w, h) = screenDimensions()
         val px = (w * (normX.coerceIn(0, 1000) / 1000f)).coerceIn(2f, w - 2f)
         val py = (h * (normY.coerceIn(0, 1000) / 1000f)).coerceIn(2f, h - 2f)
+        return px to py
+    }
+
+    suspend fun tapNormalized(normX: Int, normY: Int): Boolean {
+        val (px, py) = normalizedToPixels(normX, normY)
         return dispatchTap(px, py)
+    }
+
+    data class WindowTreeSnapshot(
+        val packageName: String,
+        val nodeCount: Int,
+        val textSignatureHash: Int
+    )
+
+    fun activePackageName(): String {
+        val root = rootInActiveWindow ?: return ""
+        return try {
+            root.packageName?.toString().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            try {
+                root.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun captureWindowTreeSnapshot(): WindowTreeSnapshot? {
+        val root = rootInActiveWindow ?: return null
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        return try {
+            collectNodes(root, nodes)
+            val pkg = root.packageName?.toString().orEmpty()
+            var hash = pkg.hashCode()
+            for (n in nodes) {
+                val t = n.text?.toString()?.trim().orEmpty()
+                val d = n.contentDescription?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty() || d.isNotEmpty()) {
+                    hash = 31 * hash + t.take(24).hashCode()
+                    hash = 31 * hash + d.take(24).hashCode()
+                }
+            }
+            WindowTreeSnapshot(
+                packageName = pkg,
+                nodeCount = nodes.size,
+                textSignatureHash = hash
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            nodes.forEach { node ->
+                try {
+                    if (node !== root) node.recycle()
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                root.recycle()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     suspend fun captureScreenBitmap(): Bitmap? {

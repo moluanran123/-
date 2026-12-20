@@ -126,6 +126,7 @@ fun ConsoleScreen(
     onSaveGuiConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
     onTestGuiConnection: () -> Unit,
     onClearCustomGuiKey: () -> Unit,
+    onClearVisualCache: () -> Unit,
     onToggleAsrFallback: (Boolean) -> Unit,
     onTogglePreferCloudAsr: (Boolean) -> Unit,
     onSaveAsrConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
@@ -166,6 +167,7 @@ fun ConsoleScreen(
         mutableStateOf(PilotAccessibilityService.isServiceEnabledInSystem(context))
     }
     val bridgeAccessibilityConnected by FloatingPilotBridge.isAccessibilityEnabled.collectAsStateWithLifecycle()
+    val visualCacheCount by com.example.accessibility.VisualCoordCache.entriesCount.collectAsStateWithLifecycle()
     val hasAccessibilityPermission = bridgeAccessibilityConnected || hasAccessibilitySystemEnabled
 
     DisposableEffect(lifecycleOwner) {
@@ -551,19 +553,19 @@ fun ConsoleScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "唤醒词防误触（「小派」或「助手」）",
+                                    text = "直说直控（无需唤醒词）",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "只响应带唤醒词开头的指令（如「小派下一个」），过滤视频对白",
+                                    text = "说完识别完成立刻执行；遇到资金/支付操作仍会硬拦截",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
-                                checked = floatingRequireWakeWord,
-                                onCheckedChange = onToggleWakeWord,
-                                modifier = Modifier.testTag("floating_wakeword_switch")
+                            Text(
+                                text = "已开启",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
 
@@ -708,6 +710,8 @@ fun ConsoleScreen(
                     onSaveGuiConfig = onSaveGuiConfig,
                     onTestGuiConnection = onTestGuiConnection,
                     onClearCustomGuiKey = onClearCustomGuiKey,
+                    visualCacheCount = visualCacheCount,
+                    onClearVisualCache = onClearVisualCache,
                     onToggleAsrFallback = onToggleAsrFallback,
                     onTogglePreferCloudAsr = onTogglePreferCloudAsr,
                     onSaveAsrConfig = onSaveAsrConfig,
@@ -951,7 +955,7 @@ fun ConsoleScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("command_input_field"),
-                                placeholder = { Text("输入指令，例如：筛选拉面然后点第二个") },
+                                placeholder = { Text("输入指令，例如：打开抖音、点赞、打开评论") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                 keyboardActions = KeyboardActions(
@@ -1013,11 +1017,11 @@ fun ConsoleScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 val presets = listOf(
-                                    "帮我打开抖音呀",
-                                    "筛选拉面然后点第二个",
-                                    "帮我发送呀",
-                                    "帮我打开这个东西呀",
-                                    "这张菜单上最便宜的拉面是什么？",
+                                    "打开抖音",
+                                    "下一个",
+                                    "点赞",
+                                    "打开评论",
+                                    "点击右上角的叉号",
                                     "立即支付 28 元"
                                 )
                                 presets.forEachIndexed { idx, cmd ->
@@ -1132,7 +1136,7 @@ fun ConsoleScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "常规打开/点击指令不经大模型直接毫秒执行；仅在需要识图或读菜单时才唤醒离线视觉引擎。",
+                                text = "识别完成后立刻直连系统/无障碍执行；遇到无文字图标自动走视觉定位并本地记忆坐标。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -79,4 +79,31 @@ class ExampleRobolectricTest {
       whereComments.gestureType
     )
   }
+
+  @Test
+  fun `visualCoordCache persists and invalidates per app package`() {
+    val ctx = ApplicationProvider.getApplicationContext<Context>()
+    com.example.accessibility.VisualCoordCache.clearAll(ctx)
+
+    com.example.accessibility.VisualCoordCache.recordVerified(
+      context = ctx,
+      packageName = "com.ss.android.ugc.aweme",
+      rawTarget = "点击评论区",
+      normX = 915,
+      normY = 640,
+      modelUsed = "glm-4v-flash"
+    )
+    val hit = com.example.accessibility.VisualCoordCache.lookup(ctx, "com.ss.android.ugc.aweme", "打开评论")
+    org.junit.Assert.assertNotNull(hit)
+    org.junit.Assert.assertEquals(915, hit!!.normX)
+    org.junit.Assert.assertEquals(640, hit.normY)
+
+    val otherApp = com.example.accessibility.VisualCoordCache.lookup(ctx, "com.tencent.mm", "打开评论")
+    org.junit.Assert.assertNull(otherApp)
+
+    com.example.accessibility.VisualCoordCache.invalidate(ctx, "com.ss.android.ugc.aweme", "评论")
+    org.junit.Assert.assertNull(
+      com.example.accessibility.VisualCoordCache.lookup(ctx, "com.ss.android.ugc.aweme", "评论")
+    )
+  }
 }

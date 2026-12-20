@@ -65,7 +65,7 @@ import java.util.UUID
 private val Context.pilotDataStore by preferencesDataStore(name = "local_pilot_prefs")
 
 enum class AppTab {
-    CONSOLE, VISION, SANDBOX, HARDWARE
+    CONSOLE, HARDWARE
 }
 
 enum class SandboxAnomalyMode(val label: String) {
@@ -281,7 +281,7 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                 val preDispatch = prefs[prefPreDispatchKey] ?: true
                 val continuous = prefs[prefContinuousKey] ?: true
                 val ducking = prefs[prefAudioDuckingKey] ?: true
-                val wakeWord = prefs[prefWakeWordKey] ?: true
+                val wakeWord = false
                 val shortFilter = prefs[prefShortVideoFilterKey] ?: true
                 val btProtect = prefs[prefBluetoothProtectKey] ?: true
                 val thermalSaver = prefs[prefThermalSaverKey] ?: true
@@ -387,6 +387,7 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch(Dispatchers.IO) {
+            com.example.accessibility.VisualCoordCache.ensureLoaded(appContext)
             val apps = intentRouter.queryLaunchableApps()
             val specs = telemetryProvider.collectDeviceSpecs()
             val audioRoute = speechController.detectAudioRouteStatus()
@@ -657,6 +658,15 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 )
             }
+        }
+    }
+
+    fun clearVisualCoordCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.accessibility.VisualCoordCache.clearAll(appContext)
+        }
+        _uiState.update { state ->
+            state.copy(cloudConfig = state.cloudConfig.copy(lastTestNote = "已清空本地视觉坐标记忆库，下次识别将重新定位并学习"))
         }
     }
 
@@ -1162,38 +1172,27 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             is RoutedAction.ExecuteSandboxCommand -> {
-                _uiState.update { it.copy(navigationRequest = AppTab.SANDBOX) }
-                executeSandboxCommandInternal(cmd, sttLatencyMs, routeMs)
+                appendLog(
+                    command = cmd,
+                    tier = ExecutionTier.FAST_INTENT,
+                    summary = "已移除布局沙盒页",
+                    detail = "请直接在目标 App 中使用语音或视觉定位操作。",
+                    latency = LatencyBreakdown(sttMs = sttLatencyMs, routeMs = routeMs, totalMs = sttLatencyMs + routeMs),
+                    success = false
+                )
+                false
             }
 
             is RoutedAction.RouteToVisionQa -> {
-                _uiState.update {
-                    it.copy(
-                        visionQuery = cmd,
-                        navigationRequest = AppTab.VISION,
-                        launchCameraSignal = action.openCamera
-                    )
-                }
-                if (!action.openCamera) {
-                    val bmp = _uiState.value.selectedBitmap ?: withContext(Dispatchers.Default) {
-                        ocrEngine.createSampleRamenMenuBitmap()
-                    }
-                    runVisionAnalysisInternal(bmp, cmd, sttLatencyMs, routeMs)
-                } else {
-                    appendLog(
-                        command = cmd,
-                        tier = ExecutionTier.VISION_OCR,
-                        summary = "已切换至视觉问答并准备拍照",
-                        detail = action.description,
-                        latency = LatencyBreakdown(
-                            sttMs = sttLatencyMs,
-                            routeMs = routeMs,
-                            totalMs = sttLatencyMs + routeMs
-                        ),
-                        success = true
-                    )
-                }
-                true
+                appendLog(
+                    command = cmd,
+                    tier = ExecutionTier.FAST_INTENT,
+                    summary = "已移除视觉问答页",
+                    detail = "跨应用无文字按钮请直接用悬浮窗说「点击右上角的叉号 / 打开评论」。",
+                    latency = LatencyBreakdown(sttMs = sttLatencyMs, routeMs = routeMs, totalMs = sttLatencyMs + routeMs),
+                    success = false
+                )
+                false
             }
 
             is RoutedAction.ShortVideoControl -> {
@@ -1339,7 +1338,6 @@ class LocalPilotViewModel(application: Application) : AndroidViewModel(applicati
                             ),
                             success = true
                         )
-                        _uiState.update { it.copy(navigationRequest = AppTab.SANDBOX) }
                         for (s in safeSteps) {
                             executeSandboxCommandInternal(s, sttLatencyMs = 0L, initialRouteMs = 1L)
                             delay(220L)

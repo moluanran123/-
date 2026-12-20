@@ -299,7 +299,7 @@ class FloatingVoiceService : Service() {
     private fun handleRecognizedChineseCommand(rawText: String, sttMs: Long) {
         val filterResult = AntiInterferenceFilter.filterTranscript(
             rawText = rawText,
-            requireWakeWord = FloatingPilotBridge.requireWakeWord.value,
+            requireWakeWord = false,
             shortVideoFilterEnabled = FloatingPilotBridge.shortVideoFilter.value
         )
 
@@ -390,26 +390,9 @@ class FloatingVoiceService : Service() {
         pendingDispatchJob?.cancel()
         pendingDispatchJob = serviceScope.launch {
             try {
-                val isFastGesture = action is RoutedAction.ShortVideoControl && (
-                    action.gestureType == RoutedAction.AccessibilityGestureType.NEXT_VIDEO ||
-                        action.gestureType == RoutedAction.AccessibilityGestureType.PREVIOUS_VIDEO ||
-                        action.gestureType == RoutedAction.AccessibilityGestureType.DOUBLE_TAP_LIKE ||
-                        action.gestureType == RoutedAction.AccessibilityGestureType.PLAY_PAUSE ||
-                        action.gestureType == RoutedAction.AccessibilityGestureType.SCROLL_DOWN ||
-                        action.gestureType == RoutedAction.AccessibilityGestureType.SCROLL_UP
-                    )
-                val waitTotalMs = if (isFastGesture) 240L else 900L
-                val waitLabel = if (isFastGesture) "极速手势" else "0.9s 可撤回"
-                updateStatusBadge(waitLabel, Color.parseColor("#FFB74D"))
-                updateTranscript("即将执行「$cmd」（点击或说「停止」取消）")
-                bufferProgressBar?.visibility = View.VISIBLE
-                bufferProgressBar?.progress = 0
-                val steps = 8
-                for (i in 1..steps) {
-                    delay(waitTotalMs / steps)
-                    bufferProgressBar?.progress = (i * 100) / steps
-                }
                 bufferProgressBar?.visibility = View.GONE
+                updateStatusBadge("执行中", Color.parseColor("#00E5FF"))
+                updateTranscript("识别完成，正在执行：「$cmd」")
 
                 when (action) {
                     is RoutedAction.LaunchAndroidIntent -> {
@@ -440,13 +423,8 @@ class FloatingVoiceService : Service() {
                     }
 
                     is RoutedAction.ExecuteSandboxCommand, is RoutedAction.RouteToVisionQa -> {
-                        updateStatusBadge("转交主界面", Color.parseColor("#FFB74D"))
-                        updateTranscript("正在呼出 LocalPilot 处理：$cmd")
-                        val openMain = Intent(this@FloatingVoiceService, MainActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        }
-                        startActivity(openMain)
-                        FloatingPilotBridge.emitInAppCommand(cmd, sttMs)
+                        updateStatusBadge("未匹配", Color.parseColor("#9CB0C9"))
+                        updateTranscript("未匹配跨应用操作：$cmd（可说「打开抖音」「点赞」「打开评论」「点击右上角的叉号」）")
                     }
 
                     is RoutedAction.ShortVideoControl -> {
@@ -463,10 +441,15 @@ class FloatingVoiceService : Service() {
                             },
                             afterScreenshot = {
                                 overlayRoot?.visibility = View.VISIBLE
+                            },
+                            onShowReticle = { px, py, label, fromCache ->
+                                showTargetReticleFlash(px, py, label, fromCache)
                             }
                         )
                         val badgeLabel = when {
                             outcome.serviceUnavailable -> "需开无障碍"
+                            outcome.usedCacheHit && outcome.success -> "记忆直点"
+                            outcome.usedVisionGrounding && outcome.learnedNewCoord -> "视觉已学习"
                             outcome.usedVisionGrounding && outcome.success -> "视觉已点击"
                             outcome.usedVisionGrounding -> "识图未点击"
                             outcome.success -> "手势已执行"
@@ -479,13 +462,15 @@ class FloatingVoiceService : Service() {
                         }
                         updateStatusBadge(badgeLabel, badgeColor)
                         updateTranscript(outcome.detail)
-                        val logTier = if (outcome.usedVisionGrounding) {
-                            ExecutionTier.CLOUD_HYBRID
-                        } else {
-                            ExecutionTier.FAST_INTENT
+                        val logTier = when {
+                            outcome.usedCacheHit -> ExecutionTier.FAST_INTENT
+                            outcome.usedVisionGrounding -> ExecutionTier.CLOUD_HYBRID
+                            else -> ExecutionTier.FAST_INTENT
                         }
                         val logSummary = when {
                             outcome.serviceUnavailable -> "无障碍未就绪：${action.actionLabel}"
+                            outcome.usedCacheHit && outcome.success -> "本地记忆直点 (0 Token)：${action.actionLabel}"
+                            outcome.usedVisionGrounding && outcome.learnedNewCoord -> "视觉定位已记忆 (${outcome.modelUsed})"
                             outcome.usedVisionGrounding && outcome.success -> "视觉定位点击 (${outcome.modelUsed})"
                             outcome.usedVisionGrounding -> "视觉定位未执行：${action.actionLabel}"
                             outcome.success -> "无障碍执行：${action.actionLabel}"
@@ -868,6 +853,78 @@ class FloatingVoiceService : Service() {
         } catch (_: Throwable) {
         }
         overlayRoot = null
+    }
+
+    private suspend fun showTargetReticleFlash(
+        px: Float,
+        py: Float,
+        label: String,
+        fromCache: Boolean
+    ) {
+        if (!Settings.canDrawOverlays(this)) return
+        val density = resources.displayMetrics.density
+        val ringSizePx = (52 * density).toInt()
+        val accentHex = if (fromCache) "#2EE6A6" else "#00E5FF"
+        val accentColor = Color.parseColor(accentHex)
+
+        val reticleView = android.widget.FrameLayout(this).apply {
+            val ring = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(if (fromCache) "#332EE6A6" else "#3300E5FF"))
+                    setStroke((3 * density).toInt(), accentColor)
+                }
+                layoutParams = android.widget.FrameLayout.LayoutParams(ringSizePx, ringSizePx, Gravity.CENTER)
+            }
+            val dot = View(context).apply {
+                val dotPx = (10 * density).toInt()
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(accentColor)
+                }
+                layoutParams = android.widget.FrameLayout.LayoutParams(dotPx, dotPx, Gravity.CENTER)
+            }
+            addView(ring)
+            addView(dot)
+        }
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            ringSizePx,
+            ringSizePx,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (px - ringSizePx / 2f).toInt()
+            y = (py - ringSizePx / 2f).toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        try {
+            updateStatusBadge(if (fromCache) "记忆靶点" else "定位靶点", accentColor)
+            updateTranscript("$label (${px.toInt()}, ${py.toInt()})")
+            windowManager.addView(reticleView, params)
+            delay(380L)
+        } catch (_: Throwable) {
+        } finally {
+            try {
+                windowManager.removeView(reticleView)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun updateMicVisual(active: Boolean) {

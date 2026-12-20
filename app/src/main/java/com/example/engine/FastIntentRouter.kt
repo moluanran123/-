@@ -214,39 +214,7 @@ class FastIntentRouter(private val context: Context) {
             }
         }
 
-        // 1. Vision / Menu / Photo Q&A triggers (Tier 2)
-        if (lower.contains("菜单") || lower.contains("最便宜") && !lower.contains("点") ||
-            lower.contains("最贵") || lower.contains("拍照") || lower.contains("识别图片") ||
-            lower.contains("看照片") || lower.contains("多少钱") || lower.contains("几块") ||
-            lower.contains("元以下") || lower.contains("以内") ||
-            lower.contains("menu") || lower.contains("ramen")
-        ) {
-            val shouldOpenCamera = lower.contains("拍照") && !lower.contains("菜单")
-            return RoutedAction.RouteToVisionQa(
-                query = cmd,
-                openCamera = shouldOpenCamera,
-                description = if (shouldOpenCamera) "唤醒本地相机并准备离线视觉 OCR" else "唤醒 Tier 2 本地视觉 OCR 菜单解析引擎"
-            )
-        }
-
-        // 2. Sandbox interactive UI layout-tree triggers (Tier 1), including ordinal & repeat deictics
-        if (lower.contains("沙盒") || lower.contains("点一份") || lower.contains("点单") ||
-            lower.contains("加购") || lower.contains("筛选") || lower.contains("搜索拉面") ||
-            (lower.contains("搜索") && (lower.contains("菜") || lower.contains("煎饺") || lower.contains("拉面"))) ||
-            lower.contains("酱油") || lower.contains("豚骨") || lower.contains("黑蒜") ||
-            lower.contains("煎饺") || lower.contains("乌龙") ||
-            lower.contains("最便宜") || lower.contains("小食") ||
-            lower.contains("重置") || lower.contains("清空") || lower.contains("删除") ||
-            NaturalCommandNormalizer.parseOrdinalIndex(cmd) != null ||
-            NaturalCommandNormalizer.isRepeatLastCommand(cmd)
-        ) {
-            return RoutedAction.ExecuteSandboxCommand(
-                command = cmd,
-                description = "直连内置餐厅沙盒布局树，零模型匹配节点点击（支持方位序号与上下文重复）"
-            )
-        }
-
-        // 3. System action Intents (zero-permission or targeted <queries>)
+        // 1. Direct real-device System action Intents (zero-permission or targeted <queries>)
         if (lower.startsWith("拨打") || lower.startsWith("打电话") || lower.contains("call ")) {
             val digits = cmd.filter { it.isDigit() || it == '+' }
             val uri = if (digits.isNotEmpty()) Uri.parse("tel:$digits") else Uri.parse("tel:")
@@ -411,7 +379,7 @@ class FastIntentRouter(private val context: Context) {
 
         return RoutedAction.UnmatchedLocal(
             command = cmd,
-            suggestion = "口语归一化结果：「$cmd」。未匹配到系统 Intent 或沙盒节点，请尝试「帮我打开抖音呀」「下一个」「点赞」「筛选拉面然后点第二个」。"
+            suggestion = "未匹配到本地直达规则：「$cmd」。可直接说「打开抖音」「下一个」「点赞」「打开评论」「点击右上角的叉号」「返回」。"
         )
     }
 

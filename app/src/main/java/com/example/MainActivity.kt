@@ -46,8 +46,6 @@ import com.example.ui.AppTab
 import com.example.ui.LocalPilotViewModel
 import com.example.ui.screens.ConsoleScreen
 import com.example.ui.screens.HardwareLabScreen
-import com.example.ui.screens.SandboxScreen
-import com.example.ui.screens.VisionQaScreen
 import com.example.ui.theme.LocalPilotTheme
 import kotlinx.serialization.Serializable
 
@@ -55,12 +53,6 @@ import kotlinx.serialization.Serializable
 sealed interface PilotRoute {
     @Serializable
     data object Console : PilotRoute
-
-    @Serializable
-    data object Vision : PilotRoute
-
-    @Serializable
-    data object Sandbox : PilotRoute
 
     @Serializable
     data object Hardware : PilotRoute
@@ -111,22 +103,6 @@ fun LocalPilotApp(
             selectedIcon = Icons.Filled.Mic,
             unselectedIcon = Icons.Outlined.Mic,
             testTag = "nav_tab_console"
-        ),
-        NavTabSpec(
-            tab = AppTab.VISION,
-            route = PilotRoute.Vision,
-            label = "视觉问答",
-            selectedIcon = Icons.Filled.Visibility,
-            unselectedIcon = Icons.Outlined.Visibility,
-            testTag = "nav_tab_vision"
-        ),
-        NavTabSpec(
-            tab = AppTab.SANDBOX,
-            route = PilotRoute.Sandbox,
-            label = "布局沙盒",
-            selectedIcon = Icons.Filled.AccountTree,
-            unselectedIcon = Icons.Outlined.AccountTree,
-            testTag = "nav_tab_sandbox"
         ),
         NavTabSpec(
             tab = AppTab.HARDWARE,
@@ -242,6 +218,7 @@ fun LocalPilotApp(
                             onSaveGuiConfig = viewModel::saveGuiConfig,
                             onTestGuiConnection = viewModel::testGuiConnection,
                             onClearCustomGuiKey = viewModel::clearCustomGuiKey,
+                            onClearVisualCache = viewModel::clearVisualCoordCache,
                             onToggleAsrFallback = viewModel::toggleAsrFallback,
                             onTogglePreferCloudAsr = viewModel::togglePreferCloudAsr,
                             onSaveAsrConfig = viewModel::saveAsrConfig,
@@ -260,33 +237,6 @@ fun LocalPilotApp(
                             onConfirmPending = viewModel::confirmPendingAction,
                             onCancelPending = viewModel::cancelPendingConfirmation,
                             onClearLogs = viewModel::clearExecutionLogs
-                        )
-                    }
-                    composable<PilotRoute.Vision> {
-                        VisionQaScreen(
-                            uiState = uiState,
-                            onQueryChanged = viewModel::updateVisionQuery,
-                            onLoadSampleMenu = { viewModel.loadSampleMenuAndAnalyze() },
-                            onPhotoPicked = { uri -> viewModel.analyzePhotoUri(uri) },
-                            onPhotoCaptured = { bmp -> viewModel.analyzeCapturedBitmap(bmp) },
-                            onAskQuestion = { q -> viewModel.askQuestionOnCurrentImage(q) },
-                            onLocateGuiElement = { q -> viewModel.locateGuiOnCurrentImage(q) },
-                            onConsumeCameraSignal = viewModel::consumeCameraLaunchSignal
-                        )
-                    }
-                    composable<PilotRoute.Sandbox> {
-                        SandboxScreen(
-                            uiState = uiState,
-                            onSearchChanged = viewModel::updateSandboxSearch,
-                            onCategorySelected = viewModel::selectSandboxCategory,
-                            onDishClicked = viewModel::clickSandboxDish,
-                            onAttemptCheckout = viewModel::attemptSandboxCheckout,
-                            onResetSandbox = viewModel::resetSandboxCart,
-                            onExecuteSandboxCommand = viewModel::executeSandboxCommand,
-                            onSelectAnomalyMode = viewModel::setSandboxAnomalyMode,
-                            onDismissPopup = viewModel::dismissSandboxPopup,
-                            onConfirmPending = viewModel::confirmPendingAction,
-                            onCancelPending = viewModel::cancelPendingConfirmation
                         )
                     }
                     composable<PilotRoute.Hardware> {

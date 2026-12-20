@@ -24,7 +24,7 @@ object AntiInterferenceFilter {
 
     fun filterTranscript(
         rawText: String,
-        requireWakeWord: Boolean,
+        requireWakeWord: Boolean = false,
         shortVideoFilterEnabled: Boolean
     ): FilterResult {
         val text = rawText.trim()
@@ -46,7 +46,7 @@ object AntiInterferenceFilter {
 
         if (requireWakeWord && matchedWake == null) {
             return FilterResult.RejectedAsBackgroundAudio(
-                "未包含唤醒词（如「小派」），已当作外放背景音过滤：「$text」"
+                "未检测到唤醒词，已过滤：「$text」"
             )
         }
 

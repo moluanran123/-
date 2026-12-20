@@ -63,6 +63,8 @@ fun CloudApiConfigCard(
     onSaveGuiConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
     onTestGuiConnection: () -> Unit,
     onClearCustomGuiKey: () -> Unit,
+    visualCacheCount: Int = 0,
+    onClearVisualCache: () -> Unit = {},
     onToggleAsrFallback: (Boolean) -> Unit,
     onTogglePreferCloudAsr: (Boolean) -> Unit,
     onSaveAsrConfig: (baseUrl: String, modelName: String, apiKeyInput: String) -> Unit,
@@ -522,6 +524,32 @@ fun CloudApiConfigCard(
                             modifier = Modifier.testTag("clear_gui_key_button")
                         ) {
                             Text("清除独立视觉密钥")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "本地视觉坐标记忆：$visualCacheCount 个控件",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "定位并经画面变化校验通过后自动记忆，下次同 App 零 Token 秒点（失效自动重学）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (visualCacheCount > 0) {
+                            TextButton(
+                                onClick = onClearVisualCache,
+                                modifier = Modifier.testTag("clear_visual_cache_button")
+                            ) {
+                                Text("清空")
+                            }
                         }
                     }
 
